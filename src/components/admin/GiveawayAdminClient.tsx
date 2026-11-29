@@ -285,6 +285,15 @@ export function GiveawayAdminPanel({
                         <span>Show Promo Cards on Site</span>
                     </label>
 
+                    <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13.5, fontWeight: 700 }}>
+                        <input
+                            type="checkbox"
+                            checked={cfg.showPopup !== false}
+                            onChange={(e) => setCfg({ ...cfg, showPopup: e.target.checked })}
+                        />
+                        <span>🎁 Show Entry Popup (24h Mute)</span>
+                    </label>
+
                     <div>
                         <div style={{ fontSize: 12, fontWeight: 700, opacity: 0.75, marginBottom: 4 }}>Current Stage</div>
                         <select

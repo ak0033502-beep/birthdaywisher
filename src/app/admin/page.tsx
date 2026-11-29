@@ -78,7 +78,7 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
                 <Suspense key={`${tab}-${days}`} fallback={<AdminSkeleton />}>
                     {tab === "overview" && <OverviewTab days={days} />}
                     {tab === "ai" && <CuppyAiTab days={days} />}
-                    {tab === "giveaway" && <GiveawayTab />}
+                    {tab === "giveaway" && <GiveawayTab days={days} />}
                     {tab === "funnel" && <FunnelTab days={days} />}
                     {tab === "wizard" && <WizardTab days={days} />}
                     {tab === "recipients" && <RecipientsTab days={days} />}
@@ -799,17 +799,77 @@ async function CuppyAiTab({ days }: { days: number }) {
 }
 
 /* ---------------- 11. BirthdayWisher ReelFest Command Center ---------------- */
-async function GiveawayTab() {
-    const g = await getAdminGiveawayDashboard();
+async function GiveawayTab({ days = 30 }: { days?: number }) {
+    const g = await getAdminGiveawayDashboard(days);
+    const t = g.traffic;
     return (
         <>
+            {/* 1. Live ReelFest Page Traffic & Entry Popup Funnel */}
             <div className="adm-kpis">
-                <Kpi label="Submitted Reels" value={g.kpis.total} hint="15–30s entries" />
+                <Kpi
+                    label="👀 /giveaway Visitors"
+                    value={fmt(t.uniqueVisitors)}
+                    hint={`${fmt(t.visitors24h)} in 24h · ${fmt(t.pageViews)} views`}
+                />
+                <Kpi
+                    label="🇮🇳 India vs 🌍 Global"
+                    value={`${fmt(t.indiaVisitors)} · ${fmt(t.globalVisitors)}`}
+                    hint="visitors on /giveaway"
+                />
+                <Kpi
+                    label="🎁 Entry Popup Shown"
+                    value={fmt(t.popupViews)}
+                    hint={`${fmt(t.popupDismisses)} closed (24h mute)`}
+                />
+                <Kpi
+                    label="🚀 Popup → Join Clicks"
+                    value={fmt(t.popupClicks)}
+                    hint={t.popupViews ? `${pct(Math.min(1, t.popupClicks / t.popupViews))} popup CTR` : "waiting for popup views"}
+                />
+                <Kpi
+                    label="🔗 Promo / Nav Clicks"
+                    value={fmt(t.promoClicks)}
+                    hint="hero pill, navbar & finish card"
+                />
+                <Kpi
+                    label="🎟️ Submitted Reels"
+                    value={fmt(g.kpis.total)}
+                    hint={t.uniqueVisitors ? `${pct(Math.min(1, g.kpis.total / t.uniqueVisitors))} visitor→entry` : "15–30s entries"}
+                />
+            </div>
+
+            <Card
+                title="📈 Daily ReelFest Page Visitors & Popup Funnel"
+                sub="Tracks how many visitors are landing on /giveaway, seeing the regional entry popup, and clicking through to ReelFest."
+                wide
+            >
+                <LineChart
+                    labels={t.daily.map((d) => d.day)}
+                    series={[
+                        { name: "/giveaway Visitors", color: "#FF5C8A", values: t.daily.map((d) => d.visitors) },
+                        { name: "Popup Views", color: "#7C5CFF", values: t.daily.map((d) => d.popupViews) },
+                        { name: "Popup → ReelFest Clicks", color: "#2ED8B6", values: t.daily.map((d) => d.popupClicks) },
+                    ]}
+                />
+            </Card>
+
+            <div className="adm-grid">
+                <Card title="🌍 /giveaway Visitors by Country">
+                    <Bars items={t.countries} empty="No /giveaway visits tracked yet" />
+                </Card>
+                <Card title="🔎 /giveaway Traffic Sources">
+                    <Bars items={t.sources} empty="No /giveaway sources tracked yet" />
+                </Card>
+            </div>
+
+            {/* 2. 100-Point Verification & Entries Summary */}
+            <div className="adm-kpis">
                 <Kpi label="Verified Reels (+10)" value={g.kpis.verifiedReels} hint="checked by admin" />
                 <Kpi label="In-Person (+15)" value={`${g.kpis.verifiedInPerson}/${g.kpis.inPerson}`} hint="verified / claimed" />
                 <Kpi label="Collab (+5)" value={`${g.kpis.verifiedCollabs}/${g.kpis.collabs}`} hint="verified / claimed" />
                 <Kpi label="Story Tag (+5)" value={`${g.kpis.verifiedStories}/${g.kpis.stories}`} hint="verified / claimed" />
                 <Kpi label="Top Score / 100" value={`${g.kpis.topScore}/100`} hint="highest wins directly" />
+                <Kpi label="Emailable creators" value={g.kpis.emailable} hint="opted in (hello@...)" />
             </div>
 
             <Card title="🎁 Rewards Chosen by Creators (🇮🇳 ₹2,000 · 🌍 $25)" wide>

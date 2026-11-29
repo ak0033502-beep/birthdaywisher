@@ -10,6 +10,7 @@ import { safeJsonLd } from "@/components/seo/JsonLd";
 import { GoogleAnalytics } from "@/components/seo/GoogleAnalytics";
 import { SiteTracker } from "@/components/seo/SiteTracker";
 import { AdSenseLoader } from "@/components/seo/AdSenseLoader";
+import { GiveawayEntryPopup } from "@/components/giveaway/GiveawayEntryPopup";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -153,6 +154,7 @@ gtag('js', new Date());`,
           <SiteLanguageProvider>
             <Navbar />
             {children}
+            <GiveawayEntryPopup />
             <AdSenseLoader />
             <GoogleAnalytics />
             <SiteTracker />

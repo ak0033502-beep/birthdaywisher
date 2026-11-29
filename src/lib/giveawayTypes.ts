@@ -174,6 +174,7 @@ export function getPrizeInfo(id: string, region: GiveawayRegion = "IN"): Giveawa
 export interface GiveawayConfig {
     active: boolean;
     showPromos: boolean;
+    showPopup: boolean;
     phase: GiveawayPhase;
     startsAt: string;
     endsAt: string;

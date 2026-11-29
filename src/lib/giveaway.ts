@@ -62,6 +62,7 @@ export function normalizeGiveawayConfig(raw?: Partial<GiveawayConfig> | null): G
     return {
         active: raw?.active !== false,
         showPromos: raw?.showPromos !== false,
+        showPopup: raw?.showPopup !== false,
         phase,
         startsAt,
         endsAt,
@@ -462,9 +463,12 @@ export async function unsubscribeGiveawayEmail(token: string): Promise<boolean> 
     return res.rows.length > 0;
 }
 
-export async function getAdminGiveawayDashboard() {
+export async function getAdminGiveawayDashboard(days = 30) {
     await ensureGiveawayDb();
-    const [config, entriesRes] = await Promise.all([
+    const safeDays = Math.max(1, Math.min(90, Math.round(days || 30)));
+    const chartDays = Math.min(safeDays, 14);
+
+    const [config, entriesRes, trafficSummaryRes, dailyRes, countryRes, sourceRes] = await Promise.all([
         getGiveawayConfig(true),
         sql`
             SELECT id, ticket_code, ig_handle, reel_url, email, email_opt_in, prize_choice, region, country,
@@ -482,6 +486,84 @@ export async function getAdminGiveawayDashboard() {
                 created_at DESC
             LIMIT 300
         `,
+        sql`
+            SELECT
+                COUNT(DISTINCT sid) FILTER (
+                    WHERE (name = 'page_view' AND path = '/giveaway') OR name = 'giveaway_view'
+                )::int AS unique_visitors,
+                GREATEST(
+                    COUNT(*) FILTER (WHERE name = 'page_view' AND path = '/giveaway'),
+                    COUNT(*) FILTER (WHERE name = 'giveaway_view')
+                )::int AS page_views,
+                COUNT(DISTINCT sid) FILTER (
+                    WHERE ((name = 'page_view' AND path = '/giveaway') OR name = 'giveaway_view')
+                      AND ts >= NOW() - INTERVAL '24 hours'
+                )::int AS visitors_24h,
+                COUNT(DISTINCT sid) FILTER (
+                    WHERE ((name = 'page_view' AND path = '/giveaway') OR name = 'giveaway_view')
+                      AND country = 'IN'
+                )::int AS india_visitors,
+                COUNT(DISTINCT sid) FILTER (
+                    WHERE ((name = 'page_view' AND path = '/giveaway') OR name = 'giveaway_view')
+                      AND COALESCE(country, '') != '' AND country != 'IN'
+                )::int AS global_visitors,
+                COUNT(*) FILTER (WHERE name = 'giveaway_popup_view')::int AS popup_views,
+                COUNT(*) FILTER (WHERE name = 'giveaway_popup_click')::int AS popup_clicks,
+                COUNT(*) FILTER (WHERE name = 'giveaway_popup_dismiss')::int AS popup_dismisses,
+                COUNT(*) FILTER (
+                    WHERE name = 'cta_click'
+                      AND (COALESCE(props->>'label', '') LIKE 'giveaway_%' OR COALESCE(props->>'to', '') = '/giveaway')
+                )::int AS promo_clicks
+            FROM site_events
+            WHERE ts >= NOW() - (${safeDays} * INTERVAL '1 day')
+        `.catch(() => ({ rows: [{}] })),
+        sql`
+            WITH days AS (
+                SELECT generate_series(
+                    (NOW() AT TIME ZONE 'Asia/Kolkata')::date - (${chartDays - 1} * INTERVAL '1 day'),
+                    (NOW() AT TIME ZONE 'Asia/Kolkata')::date,
+                    INTERVAL '1 day'
+                )::date AS d
+            ),
+            ev AS (
+                SELECT (ts AT TIME ZONE 'Asia/Kolkata')::date AS d,
+                       COUNT(DISTINCT sid) FILTER (
+                           WHERE (name = 'page_view' AND path = '/giveaway') OR name = 'giveaway_view'
+                       )::int AS visitors,
+                       COUNT(*) FILTER (WHERE name = 'giveaway_popup_view')::int AS popup_views,
+                       COUNT(*) FILTER (WHERE name = 'giveaway_popup_click')::int AS popup_clicks
+                FROM site_events
+                WHERE ts >= NOW() - (${chartDays + 1} * INTERVAL '1 day')
+                GROUP BY 1
+            )
+            SELECT TO_CHAR(days.d, 'DD Mon') AS day,
+                   COALESCE(ev.visitors, 0)::int AS visitors,
+                   COALESCE(ev.popup_views, 0)::int AS popup_views,
+                   COALESCE(ev.popup_clicks, 0)::int AS popup_clicks
+            FROM days
+            LEFT JOIN ev ON ev.d = days.d
+            ORDER BY days.d ASC
+        `.catch(() => ({ rows: [] })),
+        sql`
+            SELECT COALESCE(NULLIF(country, ''), 'UNK') AS key,
+                   COUNT(DISTINCT sid)::int AS n
+            FROM site_events
+            WHERE ((name = 'page_view' AND path = '/giveaway') OR name = 'giveaway_view')
+              AND ts >= NOW() - (${safeDays} * INTERVAL '1 day')
+            GROUP BY 1
+            ORDER BY n DESC
+            LIMIT 8
+        `.catch(() => ({ rows: [] })),
+        sql`
+            SELECT COALESCE(NULLIF(src, ''), 'direct') AS key,
+                   COUNT(DISTINCT sid)::int AS n
+            FROM site_events
+            WHERE ((name = 'page_view' AND path = '/giveaway') OR name = 'giveaway_view')
+              AND ts >= NOW() - (${safeDays} * INTERVAL '1 day')
+            GROUP BY 1
+            ORDER BY n DESC
+            LIMIT 8
+        `.catch(() => ({ rows: [] })),
     ]);
 
     const entries: AdminGiveawayEntry[] = entriesRes.rows.map((r) => ({
@@ -510,11 +592,31 @@ export async function getAdminGiveawayDashboard() {
     ).size;
 
     const topScore = activeEntries.reduce((m, e) => Math.max(m, e.totalScore), 0);
+    const ts = (trafficSummaryRes.rows[0] ?? {}) as Record<string, unknown>;
 
     return {
         config,
         resendReady: Boolean((process.env.RESEND_API_KEY || "").trim()),
         fromAddress: (process.env.GIVEAWAY_FROM_EMAIL || "BirthdayWisher.fun <hello@birthdaywisher.fun>").trim(),
+        traffic: {
+            uniqueVisitors: Number(ts.unique_visitors ?? 0),
+            pageViews: Number(ts.page_views ?? 0),
+            visitors24h: Number(ts.visitors_24h ?? 0),
+            indiaVisitors: Number(ts.india_visitors ?? 0),
+            globalVisitors: Number(ts.global_visitors ?? 0),
+            popupViews: Number(ts.popup_views ?? 0),
+            popupClicks: Number(ts.popup_clicks ?? 0),
+            popupDismisses: Number(ts.popup_dismisses ?? 0),
+            promoClicks: Number(ts.promo_clicks ?? 0),
+            daily: dailyRes.rows.map((r) => ({
+                day: String(r.day),
+                visitors: Number(r.visitors ?? 0),
+                popupViews: Number(r.popup_views ?? 0),
+                popupClicks: Number(r.popup_clicks ?? 0),
+            })),
+            countries: countryRes.rows.map((r) => ({ key: String(r.key), n: Number(r.n ?? 0) })),
+            sources: sourceRes.rows.map((r) => ({ key: String(r.key), n: Number(r.n ?? 0) })),
+        },
         kpis: {
             total: activeEntries.length,
             verifiedReels: activeEntries.filter((e) => e.reelVerified).length,

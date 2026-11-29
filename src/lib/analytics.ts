@@ -98,6 +98,7 @@ export const EVENT_NAMES = new Set([
     "cuppy_ai_gen", "cuppy_ai_ask", "cuppy_ai_pick", "cuppy_ai_429",
     "cuppy_autobuild_start", "cuppy_autobuild_ok", "cuppy_review_submit",
     "giveaway_view", "giveaway_submit", "giveaway_vote",
+    "giveaway_popup_view", "giveaway_popup_click", "giveaway_popup_dismiss",
     "vitals", "js_error", "api_error",
 ]);
 
