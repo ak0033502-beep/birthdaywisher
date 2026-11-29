@@ -192,23 +192,30 @@ export function Wizard2() {
     /* ---------- save to server ---------- */
     const create = async () => {
         setBusy(true); setSaveError("");
+        const activeSlug = d.customSlug;
         try {
-            const body = { ...wish, ...(d.customSlug ? { customSlug: d.customSlug } : {}) };
+            const body = { ...wish, ...(activeSlug ? { customSlug: activeSlug } : {}) };
             const res = await fetch("/api/wish", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
             const data = await res.json();
             if (!res.ok || !data.id) {
+                if (res.status === 409 && activeSlug) {
+                    const fallbackSlug = `${activeSlug.slice(0, 32)}-${Math.floor(10 + Math.random() * 89)}`;
+                    patch({ customSlug: fallbackSlug });
+                    setSaveError(`"/w/${activeSlug}" was already taken — we switched your link to "/w/${fallbackSlug}". Tap Create once more!`);
+                    return;
+                }
                 track("api_error", { route: "/api/wish", status: res.status });
                 throw new Error(data.error || "Could not create the link");
             }
             track("wizard_create_ok", {
                 mode: d.mode ?? undefined, type: d.wishType, style: wish.look.presentationStyle, theme: wish.look.theme, lang: wish.look.language,
-                blocks: wish.blocks.length, games: wish.blocks.filter((b) => isGame(b.type)).length, slug: !!d.customSlug,
+                blocks: wish.blocks.length, games: wish.blocks.filter((b) => isGame(b.type)).length, slug: !!activeSlug,
                 ai: aiUsed,
                 secs: Math.round((Date.now() - openedAt.current) / 1000),
             }, data.id);
             try { if (data.creatorToken) localStorage.setItem(`creator_token_${data.id}`, data.creatorToken); } catch { /* ignore */ }
             try { localStorage.removeItem(DRAFT_KEY); } catch { /* ignore */ }
-            setResult({ id: data.id, slug: d.customSlug || undefined });
+            setResult({ id: data.id, slug: activeSlug || undefined });
             goTo("finish");
         } catch (e) {
             track("wizard_create_fail", { reason: ((e as Error).message || "unknown").slice(0, 120) });
@@ -246,7 +253,7 @@ export function Wizard2() {
     const cuppyLine = cuppyFor(step.id, step.block, d, Name);
 
     return (
-        <div className="party wz2">
+        <div className="party wz2 notranslate" translate="no">
             <Balloons count={tier === "low" ? 0 : 6} />
 
             {/* Top bar */}
@@ -868,7 +875,18 @@ function LinkStep({ d, patch, Name, chap, env }: { d: Draft; patch: (p: Partial<
                 <input className="wz2-field" style={{ border: 0, boxShadow: "none", padding: "8px 4px", fontSize: 16, background: "transparent" }} value={d.customSlug} maxLength={40} placeholder={`${(Name || "rahul").toLowerCase().replace(/[^a-z0-9]+/g, "-")}-bday`}
                     onChange={(e) => patch({ customSlug: e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, "") })} aria-label="Custom link" />
             </div>
-            <p className="wz2-sub" style={{ marginTop: 8 }} aria-live="polite">{msg}</p>
+            <p className="wz2-sub" style={{ marginTop: 8 }} aria-live="polite">
+                {msg}
+                {status === "taken" && slug && (
+                    <button
+                        type="button"
+                        onClick={() => patch({ customSlug: `${slug.slice(0, 32)}-bday` })}
+                        style={{ marginLeft: 8, background: "transparent", border: 0, color: "var(--p-pink)", fontWeight: 800, cursor: "pointer", textDecoration: "underline" }}
+                    >
+                        Use /w/{slug.slice(0, 32)}-bday instead →
+                    </button>
+                )}
+            </p>
             <span className="wz2-label">💬 Message to send with the link (WhatsApp)</span>
             <input className="wz2-field" style={{ fontSize: 16 }} value={d.previewText} maxLength={120} placeholder={`🎁 ${Name}, you've got a surprise! Tap to open`} onChange={(e) => patch({ previewText: e.target.value })} aria-label="Share message" />
             <CuppyAiBox
