@@ -177,3 +177,26 @@ html[data-ad-free="1"] div[id^="google-anno-"] {
   pointer-events: none !important;
 }
 
+/* Official Product Hunt footer badge — compact pill-matched size + Day/Night switch */
+.bw-ph-badge {
+  display: inline-flex;
+  align-items: center;
+  line-height: 0;
+  border-radius: 999px;
+  transition: transform 0.2s ease;
+}
+.bw-ph-badge:hover {
+  transform: translateY(-2px);
+}
+.bw-ph-badge img {
+  display: block;
+  width: 172px;
+  height: 37px;
+}
+html[data-party="night"] .bw-ph-light {
+  display: none !important;
+}
+html:not([data-party="night"]) .bw-ph-dark {
+  display: none !important;
+}
+

@@ -4,7 +4,15 @@ import Link from "next/link";
 import { useSiteLanguage } from "@/lib/SiteLanguageContext";
 import { getSiteTranslations } from "@/lib/siteTranslations";
 import { getHomeStrings } from "@/components/home/homeStrings";
-import { INSTAGRAM_HANDLE, INSTAGRAM_URL, TRUSTPILOT_REVIEW_URL } from "@/lib/site";
+import {
+    INSTAGRAM_HANDLE,
+    INSTAGRAM_URL,
+    PRODUCTHUNT_BADGE_DARK,
+    PRODUCTHUNT_BADGE_LIGHT,
+    PRODUCTHUNT_EMBED_HREF,
+    PRODUCTHUNT_URL,
+    TRUSTPILOT_REVIEW_URL,
+} from "@/lib/site";
 import { track } from "@/lib/track";
 import { BrandMark } from "./BrandLogo";
 
@@ -79,6 +87,34 @@ export function PartyFooter() {
                                 <span aria-hidden="true">💚</span>
                                 <span>Review on Trustpilot ↗</span>
                             </a>
+                            <a
+                                href={PRODUCTHUNT_EMBED_HREF}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="bw-ph-badge"
+                                onClick={() => track("cta_click", { label: "producthunt_footer" })}
+                            >
+                                {/* eslint-disable-next-line @next/next/no-img-element */}
+                                <img
+                                    className="bw-ph-light"
+                                    alt="BirthdayWisher.fun - Free interactive wish maker & birthday wishes game link | Product Hunt"
+                                    width={172}
+                                    height={37}
+                                    loading="lazy"
+                                    decoding="async"
+                                    src={PRODUCTHUNT_BADGE_LIGHT}
+                                />
+                                {/* eslint-disable-next-line @next/next/no-img-element */}
+                                <img
+                                    className="bw-ph-dark"
+                                    alt="BirthdayWisher.fun - Free interactive wish maker & birthday wishes game link | Product Hunt"
+                                    width={172}
+                                    height={37}
+                                    loading="lazy"
+                                    decoding="async"
+                                    src={PRODUCTHUNT_BADGE_DARK}
+                                />
+                            </a>
                         </div>
                     </div>
                     <div>
@@ -119,6 +155,7 @@ export function PartyFooter() {
                             <li><Link href="/contact">Contact</Link></li>
                             <li><a href={INSTAGRAM_URL} target="_blank" rel="noopener noreferrer">Instagram</a></li>
                             <li><a href={TRUSTPILOT_REVIEW_URL} target="_blank" rel="noopener noreferrer">Trustpilot Reviews</a></li>
+                            <li><a href={PRODUCTHUNT_URL} target="_blank" rel="noopener noreferrer">Product Hunt</a></li>
                             <li><Link href="/privacy">Privacy Policy</Link></li>
                             <li><Link href="/terms">Terms &amp; Conditions</Link></li>
                             <li><Link href="/disclaimer">Disclaimer</Link></li>

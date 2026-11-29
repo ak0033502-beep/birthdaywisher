@@ -9,6 +9,13 @@ export const INSTAGRAM_URL = "https://www.instagram.com/birthdaywisher.fun/";
 export const INSTAGRAM_HANDLE = "@birthdaywisher.fun";
 export const TRUSTPILOT_REVIEW_URL = "https://www.trustpilot.com/evaluate/birthdaywisher.fun";
 export const TRUSTPILOT_PROFILE_URL = "https://www.trustpilot.com/review/birthdaywisher.fun";
+export const PRODUCTHUNT_URL = "https://www.producthunt.com/products/birthdaywisher-fun";
+export const PRODUCTHUNT_EMBED_HREF =
+    "https://www.producthunt.com/products/birthdaywisher-fun?embed=true&utm_source=badge-featured&utm_medium=badge&utm_campaign=badge-birthdaywisher-fun";
+export const PRODUCTHUNT_BADGE_LIGHT =
+    "https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1334338&theme=light&t=1795968029020";
+export const PRODUCTHUNT_BADGE_DARK =
+    "https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1334338&theme=dark&t=1795968029020";
 
 /** Build an absolute URL on the canonical host, e.g. absUrl("/blog") */
 export function absUrl(path = "/"): string {
