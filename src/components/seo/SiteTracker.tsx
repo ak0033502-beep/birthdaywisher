@@ -8,7 +8,7 @@ import { track } from "@/lib/track";
 // Ignore non-site errors injected by in-app WebViews (Instagram/Facebook Android bridges),
 // browser extensions, third-party ad iframes, benign W3C ResizeObserver warnings,
 // and normal browser media/permission cancellations.
-const IGNORED_ERR_MSG = /Java object is gone|ResizeObserver loop|Script error\.?$|webkit\.messageHandlers|FBNav|Non-Error promise rejection|AbortError|NotAllowedError|The play\(\) request was interrupted|The operation was aborted/i;
+const IGNORED_ERR_MSG = /Java object is gone|WebViewJavascriptBridge|ResizeObserver loop|Script error\.?$|webkit\.messageHandlers|FBNav|Non-Error promise rejection|AbortError|NotAllowedError|The play\(\) request was interrupted|The operation was aborted|removeChild.*not a child|The object can not be found here|Failed to link vertex and fragment shaders/i;
 const IGNORED_ERR_SRC = /navigation_performance_logger|chrome-extension:|moz-extension:|safari-extension:|googlesyndication|doubleclick|adtrafficquality|googletagmanager/i;
 const CHUNK_ERR_RE = /ChunkLoadError|Failed to load chunk|Loading chunk [\w-]+ failed|Failed to fetch dynamically imported module|Importing a module script failed/i;
 

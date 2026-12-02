@@ -18,6 +18,273 @@ export type Count = { key: string; n: number };
 const num = (v: unknown) => (v === null || v === undefined ? 0 : Number(v) || 0);
 const str = (v: unknown) => (v === null || v === undefined ? "" : String(v));
 
+/* ======================= IST Date / Month / Range Period Resolver ======================= */
+
+const MONTH_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const YMD_RE = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
+const YM_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
+
+export type AdminPeriodMode = "today" | "yesterday" | "days" | "month" | "date" | "range";
+
+export interface AdminPeriod {
+    mode: AdminPeriodMode;
+    startDay: string;       // Inclusive YYYY-MM-DD (IST)
+    endDay: string;         // Inclusive YYYY-MM-DD (IST)
+    startIso: string;       // Inclusive TIMESTAMPTZ (+05:30)
+    endIso: string;         // Exclusive TIMESTAMPTZ (+05:30)
+    prevStartIso: string;   // Previous equal-length window start
+    prevEndIso: string;     // Previous equal-length window end
+    spanDays: number;       // Number of days (>= 1)
+    isSingleDay: boolean;   // True when startDay === endDay (renders 24h hourly trend!)
+    daysParam?: number;     // 7 | 30 | 90 when mode === 'days'
+    monthParam?: string;    // YYYY-MM when mode === 'month'
+    label: string;          // Human display label (e.g. "Nov 2026", "28 Nov 2026", "Last 30 days")
+    prevHint: string;       // KPI comparison hint (e.g. "vs yesterday", "vs prev 30d")
+    queryString: string;    // Canonical URL query fragment without leading '&' (e.g. "month=2026-11")
+}
+
+export interface AdminPeriodSearchParams {
+    preset?: string;
+    days?: string | number;
+    month?: string;
+    date?: string;
+    from?: string;
+    to?: string;
+}
+
+export type AdminPeriodArg = number | AdminPeriod | AdminPeriodSearchParams;
+
+export function getTodayIstYmd(now = new Date()): string {
+    // Asia/Kolkata is fixed UTC+05:30 year-round (no DST)
+    return new Date(now.getTime() + 330 * 60 * 1000).toISOString().slice(0, 10);
+}
+
+function isValidYmd(s: string): boolean {
+    if (!YMD_RE.test(s)) return false;
+    const [y, m, d] = s.split("-").map(Number);
+    const dt = new Date(Date.UTC(y, m - 1, d));
+    return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+}
+
+function addDaysYmd(ymd: string, delta: number): string {
+    const [y, m, d] = ymd.split("-").map(Number);
+    return new Date(Date.UTC(y, m - 1, d + delta)).toISOString().slice(0, 10);
+}
+
+function diffDaysInclusive(startYmd: string, endYmd: string): number {
+    const [y1, m1, d1] = startYmd.split("-").map(Number);
+    const [y2, m2, d2] = endYmd.split("-").map(Number);
+    return Math.max(1, Math.floor((Date.UTC(y2, m2 - 1, d2) - Date.UTC(y1, m1 - 1, d1)) / 86_400_000) + 1);
+}
+
+function lastDayOfMonthYmd(ym: string): string {
+    const [y, m] = ym.split("-").map(Number);
+    return new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
+}
+
+function fmtHumanDate(ymd: string, includeYear = true): string {
+    const [y, m, d] = ymd.split("-").map(Number);
+    return includeYear ? `${d} ${MONTH_SHORT[m - 1]} ${y}` : `${d} ${MONTH_SHORT[m - 1]}`;
+}
+
+function fmtHumanMonth(ym: string): string {
+    const [y, m] = ym.split("-").map(Number);
+    return `${MONTH_SHORT[m - 1]} ${y}`;
+}
+
+function finalizePeriod(opts: {
+    mode: AdminPeriodMode;
+    startDay: string;
+    endDay: string;
+    label: string;
+    prevHint?: string;
+    queryString: string;
+    daysParam?: number;
+    monthParam?: string;
+}): AdminPeriod {
+    const spanDays = diffDaysInclusive(opts.startDay, opts.endDay);
+    const endExclusive = addDaysYmd(opts.endDay, 1);
+    const prevStartDay = addDaysYmd(opts.startDay, -spanDays);
+    const startIso = `${opts.startDay}T00:00:00+05:30`;
+    const endIso = `${endExclusive}T00:00:00+05:30`;
+    const prevStartIso = `${prevStartDay}T00:00:00+05:30`;
+    const prevEndIso = startIso;
+    const prevHint =
+        opts.prevHint ??
+        (spanDays === 1 ? `vs ${fmtHumanDate(prevStartDay, false)}` : `vs prev ${spanDays}d`);
+
+    return {
+        mode: opts.mode,
+        startDay: opts.startDay,
+        endDay: opts.endDay,
+        startIso,
+        endIso,
+        prevStartIso,
+        prevEndIso,
+        spanDays,
+        isSingleDay: spanDays === 1,
+        daysParam: opts.daysParam,
+        monthParam: opts.monthParam,
+        label: opts.label,
+        prevHint,
+        queryString: opts.queryString,
+    };
+}
+
+/** Lists selectable months from Nov 2026 (site launch) through the current IST month, newest first. */
+export function listAdminMonths(now = new Date()): Array<{ value: string; label: string }> {
+    const todayYm = getTodayIstYmd(now).slice(0, 7);
+    const [endY, endM] = todayYm.split("-").map(Number);
+    const out: Array<{ value: string; label: string }> = [];
+    let y = 2026;
+    let m = 11;
+    while (y < endY || (y === endY && m <= endM)) {
+        const ym = `${y}-${String(m).padStart(2, "0")}`;
+        out.push({ value: ym, label: fmtHumanMonth(ym) });
+        m++;
+        if (m > 12) {
+            m = 1;
+            y++;
+        }
+    }
+    return out.reverse();
+}
+
+export function resolveAdminPeriod(input?: AdminPeriodArg, now = new Date()): AdminPeriod {
+    if (input && typeof input === "object" && "startIso" in input && "endIso" in input) {
+        return input;
+    }
+
+    const today = getTodayIstYmd(now);
+
+    if (typeof input === "number") {
+        const d = Math.max(1, Math.min(366, Math.round(input)));
+        if (d === 1) {
+            return finalizePeriod({
+                mode: "today",
+                startDay: today,
+                endDay: today,
+                label: `Today (${fmtHumanDate(today, false)})`,
+                prevHint: "vs yesterday",
+                queryString: "preset=today",
+            });
+        }
+        return finalizePeriod({
+            mode: "days",
+            startDay: addDaysYmd(today, -(d - 1)),
+            endDay: today,
+            label: `Last ${d} days`,
+            prevHint: `vs previous ${d}d`,
+            queryString: `days=${d}`,
+            daysParam: d,
+        });
+    }
+
+    const sp = input || {};
+
+    // 1. Preset: today / yesterday
+    if (sp.preset === "today") {
+        return finalizePeriod({
+            mode: "today",
+            startDay: today,
+            endDay: today,
+            label: `Today (${fmtHumanDate(today, false)})`,
+            prevHint: "vs yesterday",
+            queryString: "preset=today",
+        });
+    }
+    if (sp.preset === "yesterday") {
+        const yest = addDaysYmd(today, -1);
+        return finalizePeriod({
+            mode: "yesterday",
+            startDay: yest,
+            endDay: yest,
+            label: `Yesterday (${fmtHumanDate(yest, false)})`,
+            prevHint: `vs ${fmtHumanDate(addDaysYmd(today, -2), false)}`,
+            queryString: "preset=yesterday",
+        });
+    }
+
+    // 2. Single exact date (?date=YYYY-MM-DD)
+    const rawDate = typeof sp.date === "string" ? sp.date.trim() : "";
+    if (rawDate && isValidYmd(rawDate)) {
+        const clamped = rawDate > today ? today : rawDate;
+        return finalizePeriod({
+            mode: "date",
+            startDay: clamped,
+            endDay: clamped,
+            label: fmtHumanDate(clamped, true),
+            queryString: `date=${clamped}`,
+        });
+    }
+
+    // 3. Custom From -> To range (?from=YYYY-MM-DD&to=YYYY-MM-DD)
+    const rawFrom = typeof sp.from === "string" ? sp.from.trim() : "";
+    const rawTo = typeof sp.to === "string" ? sp.to.trim() : "";
+    if (rawFrom && isValidYmd(rawFrom)) {
+        let sDay = rawFrom > today ? today : rawFrom;
+        let eDay = rawTo && isValidYmd(rawTo) ? (rawTo > today ? today : rawTo) : sDay;
+        if (sDay > eDay) [sDay, eDay] = [eDay, sDay];
+        if (diffDaysInclusive(sDay, eDay) > 366) {
+            sDay = addDaysYmd(eDay, -365);
+        }
+        if (sDay === eDay) {
+            return finalizePeriod({
+                mode: "date",
+                startDay: sDay,
+                endDay: eDay,
+                label: fmtHumanDate(sDay, true),
+                queryString: `date=${sDay}`,
+            });
+        }
+        const sameYear = sDay.slice(0, 4) === eDay.slice(0, 4);
+        return finalizePeriod({
+            mode: "range",
+            startDay: sDay,
+            endDay: eDay,
+            label: `${fmtHumanDate(sDay, !sameYear)} – ${fmtHumanDate(eDay, true)}`,
+            queryString: `from=${sDay}&to=${eDay}`,
+        });
+    }
+
+    // 4. Specific Calendar Month (?month=YYYY-MM)
+    const rawMonth = typeof sp.month === "string" ? sp.month.trim() : "";
+    if (rawMonth && YM_RE.test(rawMonth)) {
+        const mStart = `${rawMonth}-01`;
+        const mLast = lastDayOfMonthYmd(rawMonth);
+        const startDay = mStart > today ? `${today.slice(0, 7)}-01` : mStart;
+        const endDay = mLast > today ? today : mLast;
+        const ym = startDay.slice(0, 7);
+        return finalizePeriod({
+            mode: "month",
+            startDay,
+            endDay,
+            label: fmtHumanMonth(ym),
+            queryString: `month=${ym}`,
+            monthParam: ym,
+        });
+    }
+
+    // 5. Rolling N days (?days=7 | 30 | 90, default 30)
+    const parsedDays = Number(sp.days);
+    const d = [7, 30, 90].includes(parsedDays) ? parsedDays : 30;
+    return finalizePeriod({
+        mode: "days",
+        startDay: addDaysYmd(today, -(d - 1)),
+        endDay: today,
+        label: `Last ${d} days`,
+        prevHint: `vs previous ${d}d`,
+        queryString: `days=${d}`,
+        daysParam: d,
+    });
+}
+
+function fmtHourShort(h: number): string {
+    const ampm = h >= 12 ? "PM" : "AM";
+    const h12 = h % 12 === 0 ? 12 : h % 12;
+    return `${h12} ${ampm}`;
+}
+
 /* Run at most 6 queries at a time (the serverless driver times out with dozens of parallel requests)
    and retry once on a connection error. */
 let active = 0;
@@ -73,48 +340,156 @@ export async function backfillLedger(): Promise<number> {
 }
 
 /* ======================= 1. Overview ======================= */
-export async function getOverview(days: number) {
+export async function getOverview(periodArg: AdminPeriodArg) {
+    const p = resolveAdminPeriod(periodArg);
     const [cur, prev, visitors, prevVisitors, series, allTime, types] = await Promise.all([
-        safe(() => sql`SELECT COUNT(*) n, COUNT(opened_at) opened, COALESCE(AVG(views),0) views,
-                 PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM (opened_at - created_at))) FILTER (WHERE opened_at IS NOT NULL) open_secs
-                 FROM wish_ledger WHERE created_at > NOW() - (${days}::int * INTERVAL '1 day')`, { rows: [] as Row[] } as never, "overview.cur"),
-        safe(() => sql`SELECT COUNT(*) n, COUNT(opened_at) opened FROM wish_ledger
-                 WHERE created_at <= NOW() - (${days}::int * INTERVAL '1 day') AND created_at > NOW() - (${days * 2}::int * INTERVAL '1 day')`, { rows: [] as Row[] } as never, "overview.prev"),
-        safe(() => sql`SELECT COUNT(DISTINCT sid) v, COUNT(*) pv FROM site_events WHERE name = 'page_view' AND ts > NOW() - (${days}::int * INTERVAL '1 day')`, { rows: [] as Row[] } as never, "overview.visitors"),
-        safe(() => sql`SELECT COUNT(DISTINCT sid) v FROM site_events WHERE name = 'page_view'
-                 AND ts <= NOW() - (${days}::int * INTERVAL '1 day') AND ts > NOW() - (${days * 2}::int * INTERVAL '1 day')`, { rows: [] as Row[] } as never, "overview.prevVisitors"),
-        safe(() => sql`WITH d AS (
-                   SELECT generate_series(
-                     ((NOW() AT TIME ZONE 'Asia/Kolkata')::date - (${days - 1}::int * INTERVAL '1 day'))::date,
-                     (NOW() AT TIME ZONE 'Asia/Kolkata')::date,
-                     '1 day'
-                   )::date AS day
-                 )
-                 SELECT to_char(d.day, 'YYYY-MM-DD') AS day,
-                   (SELECT COUNT(*) FROM wish_ledger l WHERE (l.created_at AT TIME ZONE 'Asia/Kolkata')::date = d.day) created,
-                   (SELECT COUNT(*) FROM wish_ledger l WHERE (l.opened_at AT TIME ZONE 'Asia/Kolkata')::date = d.day) opened,
-                   (SELECT COUNT(DISTINCT sid) FROM site_events e WHERE e.name = 'page_view' AND (e.ts AT TIME ZONE 'Asia/Kolkata')::date = d.day) visitors
-                 FROM d ORDER BY d.day`, { rows: [] as Row[] } as never, "overview.series"),
+        safe(
+            () => sql`
+                SELECT COUNT(*) n, COUNT(opened_at) opened, COALESCE(AVG(views),0) views,
+                       PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM (opened_at - created_at))) FILTER (WHERE opened_at IS NOT NULL) open_secs
+                FROM wish_ledger
+                WHERE created_at >= ${p.startIso}::timestamptz AND created_at < ${p.endIso}::timestamptz
+            `,
+            { rows: [] as Row[] } as never,
+            "overview.cur",
+        ),
+        safe(
+            () => sql`
+                SELECT COUNT(*) n, COUNT(opened_at) opened
+                FROM wish_ledger
+                WHERE created_at >= ${p.prevStartIso}::timestamptz AND created_at < ${p.prevEndIso}::timestamptz
+            `,
+            { rows: [] as Row[] } as never,
+            "overview.prev",
+        ),
+        safe(
+            () => sql`
+                SELECT COUNT(DISTINCT sid) v, COUNT(*) pv
+                FROM site_events
+                WHERE name = 'page_view' AND ts >= ${p.startIso}::timestamptz AND ts < ${p.endIso}::timestamptz
+            `,
+            { rows: [] as Row[] } as never,
+            "overview.visitors",
+        ),
+        safe(
+            () => sql`
+                SELECT COUNT(DISTINCT sid) v
+                FROM site_events
+                WHERE name = 'page_view' AND ts >= ${p.prevStartIso}::timestamptz AND ts < ${p.prevEndIso}::timestamptz
+            `,
+            { rows: [] as Row[] } as never,
+            "overview.prevVisitors",
+        ),
+        p.isSingleDay
+            ? safe(
+                  () => sql`
+                      WITH hrs AS (SELECT generate_series(0, 23) AS hr),
+                      wc AS (
+                          SELECT EXTRACT(HOUR FROM (created_at AT TIME ZONE 'Asia/Kolkata'))::int AS hr, COUNT(*)::int AS n
+                          FROM wish_ledger
+                          WHERE created_at >= ${p.startIso}::timestamptz AND created_at < ${p.endIso}::timestamptz
+                          GROUP BY 1
+                      ),
+                      wo AS (
+                          SELECT EXTRACT(HOUR FROM (opened_at AT TIME ZONE 'Asia/Kolkata'))::int AS hr, COUNT(*)::int AS n
+                          FROM wish_ledger
+                          WHERE opened_at >= ${p.startIso}::timestamptz AND opened_at < ${p.endIso}::timestamptz
+                          GROUP BY 1
+                      ),
+                      ev AS (
+                          SELECT EXTRACT(HOUR FROM (ts AT TIME ZONE 'Asia/Kolkata'))::int AS hr, COUNT(DISTINCT sid)::int AS v
+                          FROM site_events
+                          WHERE name = 'page_view' AND ts >= ${p.startIso}::timestamptz AND ts < ${p.endIso}::timestamptz
+                          GROUP BY 1
+                      )
+                      SELECT hrs.hr AS bucket,
+                             COALESCE(wc.n, 0) AS created,
+                             COALESCE(wo.n, 0) AS opened,
+                             COALESCE(ev.v, 0) AS visitors
+                      FROM hrs
+                      LEFT JOIN wc ON wc.hr = hrs.hr
+                      LEFT JOIN wo ON wo.hr = hrs.hr
+                      LEFT JOIN ev ON ev.hr = hrs.hr
+                      ORDER BY hrs.hr
+                  `,
+                  { rows: [] as Row[] } as never,
+                  "overview.seriesHourly",
+              )
+            : safe(
+                  () => sql`
+                      WITH d AS (
+                          SELECT generate_series(${p.startDay}::date, ${p.endDay}::date, '1 day')::date AS day
+                      ),
+                      wc AS (
+                          SELECT (created_at AT TIME ZONE 'Asia/Kolkata')::date AS day, COUNT(*)::int AS n
+                          FROM wish_ledger
+                          WHERE created_at >= ${p.startIso}::timestamptz AND created_at < ${p.endIso}::timestamptz
+                          GROUP BY 1
+                      ),
+                      wo AS (
+                          SELECT (opened_at AT TIME ZONE 'Asia/Kolkata')::date AS day, COUNT(*)::int AS n
+                          FROM wish_ledger
+                          WHERE opened_at >= ${p.startIso}::timestamptz AND opened_at < ${p.endIso}::timestamptz
+                          GROUP BY 1
+                      ),
+                      ev AS (
+                          SELECT (ts AT TIME ZONE 'Asia/Kolkata')::date AS day, COUNT(DISTINCT sid)::int AS v
+                          FROM site_events
+                          WHERE name = 'page_view' AND ts >= ${p.startIso}::timestamptz AND ts < ${p.endIso}::timestamptz
+                          GROUP BY 1
+                      )
+                      SELECT to_char(d.day, 'YYYY-MM-DD') AS day,
+                             COALESCE(wc.n, 0) AS created,
+                             COALESCE(wo.n, 0) AS opened,
+                             COALESCE(ev.v, 0) AS visitors
+                      FROM d
+                      LEFT JOIN wc ON wc.day = d.day
+                      LEFT JOIN wo ON wo.day = d.day
+                      LEFT JOIN ev ON ev.day = d.day
+                      ORDER BY d.day
+                  `,
+                  { rows: [] as Row[] } as never,
+                  "overview.series",
+              ),
         safe(() => sql`SELECT COUNT(*) n, COUNT(opened_at) opened, MIN(created_at) since FROM wish_ledger`, { rows: [] as Row[] } as never, "overview.allTime"),
-        safe(() => sql`SELECT COALESCE(wish_type,'birthday') key, COUNT(*) n FROM wish_ledger WHERE created_at > NOW() - (${days}::int * INTERVAL '1 day') GROUP BY 1 ORDER BY 2 DESC`, { rows: [] as Row[] } as never, "overview.types"),
+        safe(
+            () => sql`
+                SELECT COALESCE(wish_type,'birthday') key, COUNT(*) n
+                FROM wish_ledger
+                WHERE created_at >= ${p.startIso}::timestamptz AND created_at < ${p.endIso}::timestamptz
+                GROUP BY 1 ORDER BY 2 DESC
+            `,
+            { rows: [] as Row[] } as never,
+            "overview.types",
+        ),
     ]);
-    const c = cur.rows[0] || {}, p = prev.rows[0] || {}, v = visitors.rows[0] || {}, pv = prevVisitors.rows[0] || {}, a = allTime.rows[0] || {};
+    const c = cur.rows[0] || {}, pr = prev.rows[0] || {}, v = visitors.rows[0] || {}, pv = prevVisitors.rows[0] || {}, a = allTime.rows[0] || {};
     return {
-        created: num(c.n), createdPrev: num(p.n),
+        period: p,
+        created: num(c.n), createdPrev: num(pr.n),
         opened: num(c.opened), openRate: num(c.n) ? num(c.opened) / num(c.n) : 0,
-        openRatePrev: num(p.n) ? num(p.opened) / num(p.n) : 0,
+        openRatePrev: num(pr.n) ? num(pr.opened) / num(pr.n) : 0,
         avgViews: num(c.views), medianOpenSecs: num(c.open_secs),
         visitors: num(v.v), visitorsPrev: num(pv.v), pageviews: num(v.pv),
         allTimeCreated: num(a.n), allTimeOpened: num(a.opened), trackingSince: a.since ? str(a.since) : "",
         types: counts(types.rows),
-        series: series.rows.map((r) => ({ day: str(r.day).slice(0, 10), created: num(r.created), opened: num(r.opened), visitors: num(r.visitors) })),
+        series: series.rows.map((r) => ({
+            day: p.isSingleDay ? fmtHourShort(num(r.bucket)) : str(r.day).slice(0, 10),
+            created: num(r.created),
+            opened: num(r.opened),
+            visitors: num(r.visitors),
+        })),
     };
 }
 
 /* ======================= 2. Funnel ======================= */
-export async function getFunnel(days: number) {
+export async function getFunnel(periodArg: AdminPeriodArg) {
+    const p = resolveAdminPeriod(periodArg);
     const r = await safe(() => sql`
-        WITH e AS (SELECT name, sid, src, props FROM site_events WHERE ts > NOW() - (${days}::int * INTERVAL '1 day') AND sid IS NOT NULL)
+        WITH e AS (
+            SELECT name, sid, src, props FROM site_events
+            WHERE ts >= ${p.startIso}::timestamptz AND ts < ${p.endIso}::timestamptz AND sid IS NOT NULL
+        )
         SELECT
           (SELECT COUNT(DISTINCT sid) FROM e WHERE name = 'page_view') visitors,
           (SELECT COUNT(DISTINCT sid) FROM e WHERE name = 'cta_click') cta,
@@ -127,13 +502,20 @@ export async function getFunnel(days: number) {
           (SELECT COUNT(DISTINCT sid) FROM e WHERE src = 'wish' AND name IN ('wizard_create_ok','game_maker_create')) viral_created
     `, { rows: [] as Row[] } as never, "funnel");
     const rec = await safe(() => sql`
-        WITH e AS (SELECT name, sid, wish_id FROM site_events WHERE ts > NOW() - (${days}::int * INTERVAL '1 day') AND wish_id IS NOT NULL)
+        WITH e AS (
+            SELECT name, sid, wish_id FROM site_events
+            WHERE ts >= ${p.startIso}::timestamptz AND ts < ${p.endIso}::timestamptz AND wish_id IS NOT NULL
+        )
         SELECT COUNT(DISTINCT wish_id) FILTER (WHERE name = 'wish_open') wishes_opened,
                COUNT(DISTINCT (sid, wish_id)) FILTER (WHERE name = 'wish_open') opens,
                COUNT(DISTINCT (sid, wish_id)) FILTER (WHERE name = 'wish_finale') finales,
                COUNT(*) FILTER (WHERE name = 'wish_make_own') make_own
         FROM e`, { rows: [] as Row[] } as never, "funnel.recipient");
-    const created = await safe(() => sql`SELECT COUNT(*) n FROM wish_ledger WHERE created_at > NOW() - (${days}::int * INTERVAL '1 day')`, { rows: [] as Row[] } as never, "funnel.created");
+    const created = await safe(
+        () => sql`SELECT COUNT(*) n FROM wish_ledger WHERE created_at >= ${p.startIso}::timestamptz AND created_at < ${p.endIso}::timestamptz`,
+        { rows: [] as Row[] } as never,
+        "funnel.created",
+    );
     const x = r.rows[0] || {}, y = rec.rows[0] || {};
     return {
         steps: [
@@ -154,24 +536,25 @@ export async function getFunnel(days: number) {
 }
 
 /* ======================= 3. Wizard ======================= */
-export async function getWizard(days: number) {
+export async function getWizard(periodArg: AdminPeriodArg) {
+    const p = resolveAdminPeriod(periodArg);
     const [steps, modes, secs, fails, uploads, style, theme, lang, blocks, games, src, flags] = await Promise.all([
         safe(() => sql`SELECT props->>'step' key, COUNT(DISTINCT sid) n, AVG((props->>'idx')::int) pos FROM site_events
-                 WHERE name = 'wizard_step' AND ts > NOW() - (${days}::int * INTERVAL '1 day') GROUP BY 1 ORDER BY pos, n DESC`, { rows: [] as Row[] } as never, "wizard.steps"),
-        safe(() => sql`SELECT props->>'mode' key, COUNT(DISTINCT sid) n FROM site_events WHERE name = 'wizard_mode' AND ts > NOW() - (${days}::int * INTERVAL '1 day') GROUP BY 1 ORDER BY 2 DESC`, { rows: [] as Row[] } as never, "wizard.modes"),
+                 WHERE name = 'wizard_step' AND ts >= ${p.startIso}::timestamptz AND ts < ${p.endIso}::timestamptz GROUP BY 1 ORDER BY pos, n DESC`, { rows: [] as Row[] } as never, "wizard.steps"),
+        safe(() => sql`SELECT props->>'mode' key, COUNT(DISTINCT sid) n FROM site_events WHERE name = 'wizard_mode' AND ts >= ${p.startIso}::timestamptz AND ts < ${p.endIso}::timestamptz GROUP BY 1 ORDER BY 2 DESC`, { rows: [] as Row[] } as never, "wizard.modes"),
         safe(() => sql`SELECT PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY (props->>'secs')::float) med, COUNT(*) n FROM site_events
-                 WHERE name = 'wizard_create_ok' AND ts > NOW() - (${days}::int * INTERVAL '1 day')`, { rows: [] as Row[] } as never, "wizard.secs"),
-        safe(() => sql`SELECT props->>'reason' key, COUNT(*) n FROM site_events WHERE name = 'wizard_create_fail' AND ts > NOW() - (${days}::int * INTERVAL '1 day') GROUP BY 1 ORDER BY 2 DESC LIMIT 10`, { rows: [] as Row[] } as never, "wizard.fails"),
-        safe(() => sql`SELECT props->>'reason' key, COUNT(*) n FROM site_events WHERE name = 'upload_fail' AND ts > NOW() - (${days}::int * INTERVAL '1 day') GROUP BY 1 ORDER BY 2 DESC LIMIT 10`, { rows: [] as Row[] } as never, "wizard.uploads"),
-        safe(() => sql`SELECT style key, COUNT(*) n FROM wish_ledger WHERE created_at > NOW() - (${days}::int * INTERVAL '1 day') GROUP BY 1 ORDER BY 2 DESC`, { rows: [] as Row[] } as never, "wizard.style"),
-        safe(() => sql`SELECT theme key, COUNT(*) n FROM wish_ledger WHERE created_at > NOW() - (${days}::int * INTERVAL '1 day') GROUP BY 1 ORDER BY 2 DESC LIMIT 12`, { rows: [] as Row[] } as never, "wizard.theme"),
-        safe(() => sql`SELECT language key, COUNT(*) n FROM wish_ledger WHERE created_at > NOW() - (${days}::int * INTERVAL '1 day') GROUP BY 1 ORDER BY 2 DESC LIMIT 12`, { rows: [] as Row[] } as never, "wizard.lang"),
-        safe(() => sql`SELECT b key, COUNT(*) n FROM wish_ledger, UNNEST(blocks) b WHERE created_at > NOW() - (${days}::int * INTERVAL '1 day') GROUP BY 1 ORDER BY 2 DESC`, { rows: [] as Row[] } as never, "wizard.blocks"),
-        safe(() => sql`SELECT g key, COUNT(*) n FROM wish_ledger, UNNEST(games) g WHERE created_at > NOW() - (${days}::int * INTERVAL '1 day') GROUP BY 1 ORDER BY 2 DESC`, { rows: [] as Row[] } as never, "wizard.games"),
-        safe(() => sql`SELECT source key, COUNT(*) n FROM wish_ledger WHERE created_at > NOW() - (${days}::int * INTERVAL '1 day') GROUP BY 1 ORDER BY 2 DESC`, { rows: [] as Row[] } as never, "wizard.source"),
+                 WHERE name = 'wizard_create_ok' AND ts >= ${p.startIso}::timestamptz AND ts < ${p.endIso}::timestamptz`, { rows: [] as Row[] } as never, "wizard.secs"),
+        safe(() => sql`SELECT props->>'reason' key, COUNT(*) n FROM site_events WHERE name = 'wizard_create_fail' AND ts >= ${p.startIso}::timestamptz AND ts < ${p.endIso}::timestamptz GROUP BY 1 ORDER BY 2 DESC LIMIT 10`, { rows: [] as Row[] } as never, "wizard.fails"),
+        safe(() => sql`SELECT props->>'reason' key, COUNT(*) n FROM site_events WHERE name = 'upload_fail' AND ts >= ${p.startIso}::timestamptz AND ts < ${p.endIso}::timestamptz GROUP BY 1 ORDER BY 2 DESC LIMIT 10`, { rows: [] as Row[] } as never, "wizard.uploads"),
+        safe(() => sql`SELECT style key, COUNT(*) n FROM wish_ledger WHERE created_at >= ${p.startIso}::timestamptz AND created_at < ${p.endIso}::timestamptz GROUP BY 1 ORDER BY 2 DESC`, { rows: [] as Row[] } as never, "wizard.style"),
+        safe(() => sql`SELECT theme key, COUNT(*) n FROM wish_ledger WHERE created_at >= ${p.startIso}::timestamptz AND created_at < ${p.endIso}::timestamptz GROUP BY 1 ORDER BY 2 DESC LIMIT 12`, { rows: [] as Row[] } as never, "wizard.theme"),
+        safe(() => sql`SELECT language key, COUNT(*) n FROM wish_ledger WHERE created_at >= ${p.startIso}::timestamptz AND created_at < ${p.endIso}::timestamptz GROUP BY 1 ORDER BY 2 DESC LIMIT 12`, { rows: [] as Row[] } as never, "wizard.lang"),
+        safe(() => sql`SELECT b key, COUNT(*) n FROM wish_ledger, UNNEST(blocks) b WHERE created_at >= ${p.startIso}::timestamptz AND created_at < ${p.endIso}::timestamptz GROUP BY 1 ORDER BY 2 DESC`, { rows: [] as Row[] } as never, "wizard.blocks"),
+        safe(() => sql`SELECT g key, COUNT(*) n FROM wish_ledger, UNNEST(games) g WHERE created_at >= ${p.startIso}::timestamptz AND created_at < ${p.endIso}::timestamptz GROUP BY 1 ORDER BY 2 DESC`, { rows: [] as Row[] } as never, "wizard.games"),
+        safe(() => sql`SELECT source key, COUNT(*) n FROM wish_ledger WHERE created_at >= ${p.startIso}::timestamptz AND created_at < ${p.endIso}::timestamptz GROUP BY 1 ORDER BY 2 DESC`, { rows: [] as Row[] } as never, "wizard.source"),
         safe(() => sql`SELECT COUNT(*) n, COUNT(*) FILTER (WHERE has_slug) slug, COUNT(*) FILTER (WHERE unlock_scheduled) unlock,
                  COUNT(*) FILTER (WHERE media_count > 0) media, COUNT(*) FILTER (WHERE has_voice) voice, COALESCE(AVG(CARDINALITY(blocks)),0) avg_blocks
-                 FROM wish_ledger WHERE created_at > NOW() - (${days}::int * INTERVAL '1 day')`, { rows: [] as Row[] } as never, "wizard.flags"),
+                 FROM wish_ledger WHERE created_at >= ${p.startIso}::timestamptz AND created_at < ${p.endIso}::timestamptz`, { rows: [] as Row[] } as never, "wizard.flags"),
     ]);
     const f = flags.rows[0] || {};
     const total = num(f.n) || 1;
@@ -187,20 +570,21 @@ export async function getWizard(days: number) {
 }
 
 /* ======================= 4. Recipient engagement ======================= */
-export async function getRecipient(days: number) {
+export async function getRecipient(periodArg: AdminPeriodArg) {
+    const p = resolveAdminPeriod(periodArg);
     const [slides, exits, gates, byStyle, candles, legacy] = await Promise.all([
         safe(() => sql`SELECT props->>'block' key, COUNT(*) n, PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY (props->>'ms')::float) med
-                 FROM site_events WHERE name = 'wish_slide' AND ts > NOW() - (${days}::int * INTERVAL '1 day') GROUP BY 1 ORDER BY 2 DESC`, { rows: [] as Row[] } as never, "rec.slides"),
+                 FROM site_events WHERE name = 'wish_slide' AND ts >= ${p.startIso}::timestamptz AND ts < ${p.endIso}::timestamptz GROUP BY 1 ORDER BY 2 DESC`, { rows: [] as Row[] } as never, "rec.slides"),
         safe(() => sql`WITH s AS (
                    SELECT sid, wish_id, MAX(ts) FILTER (WHERE name = 'wish_slide') last_ts, BOOL_OR(name = 'wish_finale') fin
-                   FROM site_events WHERE wish_id IS NOT NULL AND ts > NOW() - (${days}::int * INTERVAL '1 day') GROUP BY 1, 2)
+                   FROM site_events WHERE wish_id IS NOT NULL AND ts >= ${p.startIso}::timestamptz AND ts < ${p.endIso}::timestamptz GROUP BY 1, 2)
                  SELECT e.props->>'block' key, COUNT(*) n FROM s JOIN site_events e ON e.sid = s.sid AND e.wish_id = s.wish_id AND e.ts = s.last_ts AND e.name = 'wish_slide'
                  WHERE NOT s.fin GROUP BY 1 ORDER BY 2 DESC LIMIT 10`, { rows: [] as Row[] } as never, "rec.exits"),
-        safe(() => sql`SELECT props->>'block' block, props->>'how' how, COUNT(*) n FROM site_events WHERE name = 'wish_gate' AND ts > NOW() - (${days}::int * INTERVAL '1 day') GROUP BY 1, 2`, { rows: [] as Row[] } as never, "rec.gates"),
+        safe(() => sql`SELECT props->>'block' block, props->>'how' how, COUNT(*) n FROM site_events WHERE name = 'wish_gate' AND ts >= ${p.startIso}::timestamptz AND ts < ${p.endIso}::timestamptz GROUP BY 1, 2`, { rows: [] as Row[] } as never, "rec.gates"),
         safe(() => sql`SELECT props->>'style' key, COUNT(*) FILTER (WHERE name = 'wish_open') opens, COUNT(*) FILTER (WHERE name = 'wish_finale') fins
-                 FROM site_events WHERE name IN ('wish_open','wish_finale') AND ts > NOW() - (${days}::int * INTERVAL '1 day') GROUP BY 1 ORDER BY 2 DESC`, { rows: [] as Row[] } as never, "rec.style"),
-        safe(() => sql`SELECT props->>'method' key, COUNT(*) n FROM site_events WHERE name = 'game_candles' AND ts > NOW() - (${days}::int * INTERVAL '1 day') GROUP BY 1 ORDER BY 2 DESC`, { rows: [] as Row[] } as never, "rec.candles"),
-        safe(() => sql`SELECT section_name key, COUNT(*) n, AVG(time_spent_ms) ms FROM wish_analytics WHERE event_type = 'section_view' AND created_at > NOW() - (${days}::int * INTERVAL '1 day') GROUP BY 1 ORDER BY 2 DESC LIMIT 15`, { rows: [] as Row[] } as never, "rec.legacy"),
+                 FROM site_events WHERE name IN ('wish_open','wish_finale') AND ts >= ${p.startIso}::timestamptz AND ts < ${p.endIso}::timestamptz GROUP BY 1 ORDER BY 2 DESC`, { rows: [] as Row[] } as never, "rec.style"),
+        safe(() => sql`SELECT props->>'method' key, COUNT(*) n FROM site_events WHERE name = 'game_candles' AND ts >= ${p.startIso}::timestamptz AND ts < ${p.endIso}::timestamptz GROUP BY 1 ORDER BY 2 DESC`, { rows: [] as Row[] } as never, "rec.candles"),
+        safe(() => sql`SELECT section_name key, COUNT(*) n, AVG(time_spent_ms) ms FROM wish_analytics WHERE event_type = 'section_view' AND created_at >= ${p.startIso}::timestamptz AND created_at < ${p.endIso}::timestamptz GROUP BY 1 ORDER BY 2 DESC LIMIT 15`, { rows: [] as Row[] } as never, "rec.legacy"),
     ]);
     const gateMap = new Map<string, { solved: number; auto: number }>();
     for (const r of gates.rows) {
@@ -219,46 +603,65 @@ export async function getRecipient(days: number) {
 }
 
 /* ======================= 5. Traffic & content ======================= */
-export async function getTraffic(days: number) {
+export async function getTraffic(periodArg: AdminPeriodArg) {
+    const p = resolveAdminPeriod(periodArg);
     const [pages, sources, landing, ctas, gamesRows, blog, lastIndexNow] = await Promise.all([
-        safe(() => sql`SELECT path key, COUNT(*) n, COUNT(DISTINCT sid) u FROM site_events WHERE name = 'page_view' AND ts > NOW() - (${days}::int * INTERVAL '1 day')
+        safe(() => sql`SELECT path key, COUNT(*) n, COUNT(DISTINCT sid) u FROM site_events WHERE name = 'page_view' AND ts >= ${p.startIso}::timestamptz AND ts < ${p.endIso}::timestamptz
                  AND path NOT LIKE '/wish/%' AND path NOT LIKE '/w/%' GROUP BY 1 ORDER BY 2 DESC LIMIT 20`, { rows: [] as Row[] } as never, "traffic.pages"),
-        safe(() => sql`SELECT src key, COUNT(DISTINCT sid) n FROM site_events WHERE ts > NOW() - (${days}::int * INTERVAL '1 day') AND src <> 'internal' GROUP BY 1 ORDER BY 2 DESC LIMIT 15`, { rows: [] as Row[] } as never, "traffic.sources"),
-        safe(() => sql`WITH f AS (SELECT DISTINCT ON (sid) sid, path FROM site_events WHERE name = 'page_view' AND ts > NOW() - (${days}::int * INTERVAL '1 day') ORDER BY sid, ts),
-                 c AS (SELECT DISTINCT sid FROM site_events WHERE name IN ('wizard_create_ok','game_maker_create') AND ts > NOW() - (${days}::int * INTERVAL '1 day'))
+        safe(() => sql`SELECT src key, COUNT(DISTINCT sid) n FROM site_events WHERE ts >= ${p.startIso}::timestamptz AND ts < ${p.endIso}::timestamptz AND src <> 'internal' GROUP BY 1 ORDER BY 2 DESC LIMIT 15`, { rows: [] as Row[] } as never, "traffic.sources"),
+        safe(() => sql`WITH f AS (SELECT DISTINCT ON (sid) sid, path FROM site_events WHERE name = 'page_view' AND ts >= ${p.startIso}::timestamptz AND ts < ${p.endIso}::timestamptz ORDER BY sid, ts),
+                 c AS (SELECT DISTINCT sid FROM site_events WHERE name IN ('wizard_create_ok','game_maker_create') AND ts >= ${p.startIso}::timestamptz AND ts < ${p.endIso}::timestamptz)
                  SELECT CASE WHEN f.path LIKE '/wish/%' OR f.path LIKE '/w/%' THEN '(a wish link)' ELSE f.path END key, COUNT(*) n, COUNT(c.sid) conv
                  FROM f LEFT JOIN c ON c.sid = f.sid GROUP BY 1 ORDER BY 2 DESC LIMIT 15`, { rows: [] as Row[] } as never, "traffic.landing"),
-        safe(() => sql`SELECT path || '  →  ' || COALESCE(props->>'label', props->>'to', '') key, COUNT(*) n FROM site_events WHERE name = 'cta_click' AND ts > NOW() - (${days}::int * INTERVAL '1 day')
+        safe(() => sql`SELECT path || '  →  ' || COALESCE(props->>'label', props->>'to', '') key, COUNT(*) n FROM site_events WHERE name = 'cta_click' AND ts >= ${p.startIso}::timestamptz AND ts < ${p.endIso}::timestamptz
                  GROUP BY 1 ORDER BY 2 DESC LIMIT 15`, { rows: [] as Row[] } as never, "traffic.cta"),
         safe(() => sql`SELECT props->>'game' game, COUNT(*) FILTER (WHERE name = 'game_demo_play') plays, COUNT(*) FILTER (WHERE name = 'game_maker_create') makes
-                 FROM site_events WHERE name IN ('game_demo_play','game_maker_create') AND ts > NOW() - (${days}::int * INTERVAL '1 day') GROUP BY 1`, { rows: [] as Row[] } as never, "traffic.games"),
-        safe(() => sql`WITH v AS (SELECT path, COUNT(*) n, COUNT(DISTINCT sid) u FROM site_events WHERE name = 'page_view' AND path LIKE '/blog%' AND ts > NOW() - (${days}::int * INTERVAL '1 day') GROUP BY 1),
-                 k AS (SELECT path, COUNT(*) n FROM site_events WHERE name = 'cta_click' AND path LIKE '/blog%' AND ts > NOW() - (${days}::int * INTERVAL '1 day') GROUP BY 1)
+                 FROM site_events WHERE name IN ('game_demo_play','game_maker_create') AND ts >= ${p.startIso}::timestamptz AND ts < ${p.endIso}::timestamptz GROUP BY 1`, { rows: [] as Row[] } as never, "traffic.games"),
+        safe(() => sql`WITH v AS (SELECT path, COUNT(*) n, COUNT(DISTINCT sid) u FROM site_events WHERE name = 'page_view' AND path LIKE '/blog%' AND ts >= ${p.startIso}::timestamptz AND ts < ${p.endIso}::timestamptz GROUP BY 1),
+                 k AS (SELECT path, COUNT(*) n FROM site_events WHERE name = 'cta_click' AND path LIKE '/blog%' AND ts >= ${p.startIso}::timestamptz AND ts < ${p.endIso}::timestamptz GROUP BY 1)
                  SELECT v.path key, v.n, v.u, COALESCE(k.n, 0) clicks FROM v LEFT JOIN k ON k.path = v.path ORDER BY v.n DESC LIMIT 20`, { rows: [] as Row[] } as never, "traffic.blog"),
         safe(() => kvGet<{ ok?: boolean; status?: number; count?: number; msg?: string; at?: string }>("last_indexnow"), null, "traffic.indexnow"),
     ]);
+    const landingRows = landing.rows.map((r) => ({ key: str(r.key), n: num(r.n), conv: num(r.conv) }));
+    const sourceRows = counts(sources.rows);
+    const AI_KEYS = new Set(["chatgpt", "perplexity", "gemini", "claude", "copilot"]);
+    const aiReferrers = sourceRows.filter((s) => AI_KEYS.has(s.key.toLowerCase()));
+    const topConverters = landingRows
+        .filter((l) => l.conv > 0 && l.key !== "(a wish link)")
+        .map((l) => ({ ...l, rate: l.n > 0 ? l.conv / l.n : 0 }))
+        .sort((a, b) => b.conv - a.conv || b.rate - a.rate)
+        .slice(0, 8);
+    const needsCtaFix = landingRows
+        .filter((l) => l.n >= 3 && l.key !== "(a wish link)" && (l.conv === 0 || l.conv / l.n < 0.025))
+        .map((l) => ({ ...l, rate: l.n > 0 ? l.conv / l.n : 0 }))
+        .sort((a, b) => b.n - a.n)
+        .slice(0, 8);
+
     return {
         pages: pages.rows.map((r) => ({ key: str(r.key), n: num(r.n), u: num(r.u) })),
-        sources: counts(sources.rows),
-        landing: landing.rows.map((r) => ({ key: str(r.key), n: num(r.n), conv: num(r.conv) })),
+        sources: sourceRows,
+        landing: landingRows,
         ctas: counts(ctas.rows),
         games: gamesRows.rows.map((r) => ({ key: str(r.game), plays: num(r.plays), makes: num(r.makes) })),
         blog: blog.rows.map((r) => ({ key: str(r.key), n: num(r.n), u: num(r.u), clicks: num(r.clicks) })),
         lastIndexNow,
+        aiReferrers,
+        seoMatrix: { topConverters, needsCtaFix },
     };
 }
 
 /* ======================= 6. Devices & speed ======================= */
-export async function getDevices(days: number) {
+export async function getDevices(periodArg: AdminPeriodArg) {
+    const p = resolveAdminPeriod(periodArg);
     const [device, browser, country, vitals, slowPages] = await Promise.all([
-        safe(() => sql`SELECT device key, COUNT(DISTINCT sid) n FROM site_events WHERE ts > NOW() - (${days}::int * INTERVAL '1 day') GROUP BY 1 ORDER BY 2 DESC`, { rows: [] as Row[] } as never, "dev.device"),
-        safe(() => sql`SELECT browser key, COUNT(DISTINCT sid) n FROM site_events WHERE ts > NOW() - (${days}::int * INTERVAL '1 day') GROUP BY 1 ORDER BY 2 DESC LIMIT 10`, { rows: [] as Row[] } as never, "dev.browser"),
-        safe(() => sql`SELECT country key, COUNT(DISTINCT sid) n FROM site_events WHERE ts > NOW() - (${days}::int * INTERVAL '1 day') GROUP BY 1 ORDER BY 2 DESC LIMIT 12`, { rows: [] as Row[] } as never, "dev.country"),
+        safe(() => sql`SELECT device key, COUNT(DISTINCT sid) n FROM site_events WHERE ts >= ${p.startIso}::timestamptz AND ts < ${p.endIso}::timestamptz GROUP BY 1 ORDER BY 2 DESC`, { rows: [] as Row[] } as never, "dev.device"),
+        safe(() => sql`SELECT browser key, COUNT(DISTINCT sid) n FROM site_events WHERE ts >= ${p.startIso}::timestamptz AND ts < ${p.endIso}::timestamptz GROUP BY 1 ORDER BY 2 DESC LIMIT 10`, { rows: [] as Row[] } as never, "dev.browser"),
+        safe(() => sql`SELECT country key, COUNT(DISTINCT sid) n FROM site_events WHERE ts >= ${p.startIso}::timestamptz AND ts < ${p.endIso}::timestamptz GROUP BY 1 ORDER BY 2 DESC LIMIT 12`, { rows: [] as Row[] } as never, "dev.country"),
         safe(() => sql`SELECT props->>'metric' metric, device, PERCENTILE_CONT(0.75) WITHIN GROUP (ORDER BY (props->>'value')::float) p75, COUNT(*) n
-                 FROM site_events WHERE name = 'vitals' AND ts > NOW() - (${days}::int * INTERVAL '1 day') GROUP BY 1, 2`, { rows: [] as Row[] } as never, "dev.vitals"),
+                 FROM site_events WHERE name = 'vitals' AND ts >= ${p.startIso}::timestamptz AND ts < ${p.endIso}::timestamptz GROUP BY 1, 2`, { rows: [] as Row[] } as never, "dev.vitals"),
         safe(() => sql`SELECT CASE WHEN path LIKE '/wish/%' OR path LIKE '/w/%' THEN '/wish/*' WHEN path LIKE '/blog/%' THEN path WHEN path LIKE '/dashboard/%' THEN '/dashboard/*' ELSE path END key,
                  PERCENTILE_CONT(0.75) WITHIN GROUP (ORDER BY (props->>'value')::float) p75, COUNT(*) n
-                 FROM site_events WHERE name = 'vitals' AND props->>'metric' = 'LCP' AND ts > NOW() - (${days}::int * INTERVAL '1 day')
+                 FROM site_events WHERE name = 'vitals' AND props->>'metric' = 'LCP' AND ts >= ${p.startIso}::timestamptz AND ts < ${p.endIso}::timestamptz
                  GROUP BY 1 HAVING COUNT(*) >= 3 ORDER BY p75 DESC LIMIT 12`, { rows: [] as Row[] } as never, "dev.slow"),
     ]);
     return {
@@ -269,17 +672,26 @@ export async function getDevices(days: number) {
 }
 
 /* ======================= 7. Errors ======================= */
-export async function getErrors(days: number) {
+export async function getErrors(periodArg: AdminPeriodArg) {
+    const p = resolveAdminPeriod(periodArg);
     const [js, api] = await Promise.all([
         safe(() => sql`SELECT props->>'msg' msg, props->>'where' loc, COUNT(*) n, COUNT(DISTINCT sid) users, MAX(ts) last, MIN(path) path, MIN(browser) browser
                  FROM site_events
                  WHERE name = 'js_error'
-                   AND ts > NOW() - (${days}::int * INTERVAL '1 day')
+                   AND ts >= ${p.startIso}::timestamptz AND ts < ${p.endIso}::timestamptz
                    AND COALESCE(props->>'where', '') NOT LIKE 'navigation_performance_logger%'
                    AND COALESCE(props->>'msg', '') NOT LIKE '%Java object is gone%'
+                   AND COALESCE(props->>'msg', '') NOT LIKE '%WebViewJavascriptBridge%'
+                   AND TRIM(COALESCE(props->>'msg', '')) NOT IN ('', 'Uncaught')
                  GROUP BY 1, 2 ORDER BY 3 DESC LIMIT 25`, { rows: [] as Row[] } as never, "err.js"),
         safe(() => sql`SELECT name, COALESCE(props->>'route', props->>'reason', '') detail, COALESCE(props->>'status', '') status, COUNT(*) n, MAX(ts) last
-                 FROM site_events WHERE name IN ('api_error','upload_fail','wizard_create_fail') AND ts > NOW() - (${days}::int * INTERVAL '1 day')
+                 FROM site_events
+                 WHERE name IN ('api_error','upload_fail','wizard_create_fail')
+                   AND ts >= ${p.startIso}::timestamptz AND ts < ${p.endIso}::timestamptz
+                   AND COALESCE(props->>'status', '') <> '409'
+                   AND COALESCE(props->>'reason', '') NOT LIKE 'This custom link was just taken%'
+                   AND COALESCE(props->>'reason', '') NOT IN ('Network error during upload', 'Upload timed out on slow connection', 'Failed to fetch')
+                   AND COALESCE(props->>'reason', '') NOT LIKE 'Too many uploads%'
                  GROUP BY 1, 2, 3 ORDER BY 4 DESC LIMIT 25`, { rows: [] as Row[] } as never, "err.api"),
     ]);
     return {
@@ -329,16 +741,25 @@ export async function getWishOps(includeUsage = true) {
                      LIMIT 50`, { rows: [] as Row[] } as never, "ops.recent")
             : Promise.resolve({ rows: [] as Row[] }),
     ]);
-    let usage: { storageMb: number; bandwidthMb: number; creditsUsedPct: number; plan: string } | null = null;
+    type CloudUsage = { storageMb: number; bandwidthMb: number; creditsUsedPct: number; plan: string };
+    let usage: CloudUsage | null = null;
     try {
         if (includeUsage && process.env.CLOUDINARY_API_SECRET) {
-            const u = await cloudinary.api.usage();
-            usage = {
-                storageMb: Math.round(num(u.storage?.usage) / 1048576),
-                bandwidthMb: Math.round(num(u.bandwidth?.usage) / 1048576),
-                creditsUsedPct: num(u.credits?.used_percent),
-                plan: str(u.plan),
+            const gCloud = globalThis as unknown as {
+                __bwCloudUsage?: { val: CloudUsage; at: number };
             };
+            if (gCloud.__bwCloudUsage && Date.now() - gCloud.__bwCloudUsage.at < 5 * 60 * 1000) {
+                usage = gCloud.__bwCloudUsage.val;
+            } else {
+                const u = await cloudinary.api.usage();
+                usage = {
+                    storageMb: Math.round(num(u.storage?.usage) / 1048576),
+                    bandwidthMb: Math.round(num(u.bandwidth?.usage) / 1048576),
+                    creditsUsedPct: num(u.credits?.used_percent),
+                    plan: str(u.plan),
+                };
+                gCloud.__bwCloudUsage = { val: usage, at: Date.now() };
+            }
         }
     } catch (e) { console.error("[admin] cloudinary usage failed", e); }
     const a = active.rows[0] || {}, l = ledger.rows[0] || {};
@@ -369,11 +790,12 @@ export async function getWishOps(includeUsage = true) {
 }
 
 /* ======================= 10. Memory Vault Launch Test (200 Free) ======================= */
-export async function getVaultAdminStats(days: number) {
+export async function getVaultAdminStats(periodArg: AdminPeriodArg) {
+    const p = resolveAdminPeriod(periodArg);
     await ensureDb().catch(() => {});
     await ensureAnalytics().catch(() => {});
 
-    const [totals, plans, regions, whoRows, evRows, recentClaims] = await Promise.all([
+    const [totals, periodCount, plans, regions, whoRows, evRows, recentClaims] = await Promise.all([
         safe(
             () => sql`
                 SELECT
@@ -386,6 +808,17 @@ export async function getVaultAdminStats(days: number) {
             `,
             { rows: [] as Row[] } as never,
             "vault.totals",
+        ),
+        safe(
+            () => sql`
+                SELECT COUNT(*)::int AS period_claimed
+                FROM vault_claims
+                WHERE is_free_spot = TRUE
+                  AND created_at >= ${p.startIso}::timestamptz
+                  AND created_at < ${p.endIso}::timestamptz
+            `,
+            { rows: [] as Row[] } as never,
+            "vault.period",
         ),
         safe(
             () => sql`SELECT plan AS key, COUNT(*)::int AS n FROM vault_claims GROUP BY 1 ORDER BY 2 DESC`,
@@ -408,7 +841,7 @@ export async function getVaultAdminStats(days: number) {
                     COUNT(DISTINCT sid) FILTER (WHERE name = 'vault_view')::int AS views,
                     COUNT(*) FILTER (WHERE name = 'vault_post200_click')::int AS post200
                 FROM site_events
-                WHERE ts > NOW() - (${days}::int * INTERVAL '1 day')
+                WHERE ts >= ${p.startIso}::timestamptz AND ts < ${p.endIso}::timestamptz
                   AND name IN ('vault_view', 'vault_post200_click')
             `,
             { rows: [] as Row[] } as never,
@@ -429,11 +862,13 @@ export async function getVaultAdminStats(days: number) {
     ]);
 
     const t = totals.rows[0] || {};
+    const pc = periodCount.rows[0] || {};
     const e = evRows.rows[0] || {};
     const claimed = Math.min(VAULT_FREE_LIMIT, num(t.claimed));
     return {
         totalSpots: VAULT_FREE_LIMIT,
         claimed,
+        periodClaimed: num(pc.period_claimed),
         spotsLeft: Math.max(0, VAULT_FREE_LIMIT - claimed),
         cardViews: num(e.views),
         post200Clicks: num(e.post200),
@@ -461,7 +896,8 @@ export async function getVaultAdminStats(days: number) {
 }
 
 /* ======================= 11. Cuppy AI Command Center ======================= */
-export async function getCuppyAdminStats(days: number) {
+export async function getCuppyAdminStats(periodArg: AdminPeriodArg) {
+    const p = resolveAdminPeriod(periodArg);
     await ensureAnalytics().catch(() => {});
     await ensureReviewsTable().catch(() => {});
 
@@ -499,7 +935,7 @@ export async function getCuppyAdminStats(days: number) {
                     PERCENTILE_CONT(0.75) WITHIN GROUP (ORDER BY (CASE WHEN (props->>'ms') ~ '^[0-9]+(\.[0-9]+)?$' THEN (props->>'ms')::float END))
                         FILTER (WHERE name = 'cuppy_ai_gen' AND (props->>'ms') ~ '^[0-9]+(\.[0-9]+)?$' AND (props->>'ms')::float > 0 AND COALESCE(props->>'cached','false') <> 'true') AS p75_ms
                 FROM site_events
-                WHERE ts > NOW() - (${days}::int * INTERVAL '1 day')
+                WHERE ts >= ${p.startIso}::timestamptz AND ts < ${p.endIso}::timestamptz
                   AND name LIKE 'cuppy_%'
             `,
             { rows: [] as Row[] } as never,
@@ -509,8 +945,8 @@ export async function getCuppyAdminStats(days: number) {
             () => sql`
                 SELECT COUNT(*)::int AS gens
                 FROM site_events
-                WHERE ts <= NOW() - (${days}::int * INTERVAL '1 day')
-                  AND ts > NOW() - (${days * 2}::int * INTERVAL '1 day')
+                WHERE ts >= ${p.prevStartIso}::timestamptz
+                  AND ts < ${p.prevEndIso}::timestamptz
                   AND name IN ('cuppy_ai_gen','cuppy_ai_ask')
             `,
             { rows: [] as Row[] } as never,
@@ -534,15 +970,15 @@ export async function getCuppyAdminStats(days: number) {
             () => sql`
                 WITH w_sids AS (
                     SELECT DISTINCT sid FROM site_events
-                    WHERE name = 'wizard_open' AND sid IS NOT NULL AND ts > NOW() - (${days}::int * INTERVAL '1 day')
+                    WHERE name = 'wizard_open' AND sid IS NOT NULL AND ts >= ${p.startIso}::timestamptz AND ts < ${p.endIso}::timestamptz
                 ),
                 ai_sids AS (
                     SELECT DISTINCT sid FROM site_events
-                    WHERE name LIKE 'cuppy_%' AND sid IS NOT NULL AND ts > NOW() - (${days}::int * INTERVAL '1 day')
+                    WHERE name LIKE 'cuppy_%' AND sid IS NOT NULL AND ts >= ${p.startIso}::timestamptz AND ts < ${p.endIso}::timestamptz
                 ),
                 done_sids AS (
                     SELECT DISTINCT sid FROM site_events
-                    WHERE name = 'wizard_create_ok' AND sid IS NOT NULL AND ts > NOW() - (${days}::int * INTERVAL '1 day')
+                    WHERE name = 'wizard_create_ok' AND sid IS NOT NULL AND ts >= ${p.startIso}::timestamptz AND ts < ${p.endIso}::timestamptz
                 )
                 SELECT
                     COUNT(*) FILTER (WHERE a.sid IS NOT NULL)::int AS ai_sessions,
@@ -565,7 +1001,7 @@ export async function getCuppyAdminStats(days: number) {
                     FROM site_events
                     WHERE name = 'wizard_create_ok'
                       AND wish_id IS NOT NULL
-                      AND ts > NOW() - (${days}::int * INTERVAL '1 day')
+                      AND ts >= ${p.startIso}::timestamptz AND ts < ${p.endIso}::timestamptz
                 ),
                 rec AS (
                     SELECT
@@ -575,7 +1011,7 @@ export async function getCuppyAdminStats(days: number) {
                         COUNT(*) FILTER (WHERE name = 'wish_make_own')::int AS make_own
                     FROM site_events
                     WHERE wish_id IS NOT NULL
-                      AND ts > NOW() - (${days}::int * INTERVAL '1 day')
+                      AND ts >= ${p.startIso}::timestamptz
                     GROUP BY wish_id
                 )
                 SELECT
@@ -593,29 +1029,62 @@ export async function getCuppyAdminStats(days: number) {
             { rows: [] as Row[] } as never,
             "cuppy.roi",
         ),
-        safe(
-            () => sql`
-                WITH d AS (
-                    SELECT generate_series(
-                        ((NOW() AT TIME ZONE 'Asia/Kolkata')::date - (${days - 1}::int * INTERVAL '1 day'))::date,
-                        (NOW() AT TIME ZONE 'Asia/Kolkata')::date,
-                        '1 day'
-                    )::date AS day
-                )
-                SELECT to_char(d.day, 'YYYY-MM-DD') AS day,
-                    (SELECT COUNT(*) FROM site_events e WHERE e.name IN ('cuppy_ai_gen','cuppy_ai_ask') AND (e.ts AT TIME ZONE 'Asia/Kolkata')::date = d.day)::int AS gens,
-                    (SELECT COUNT(*) FROM site_events e WHERE e.name = 'cuppy_ai_pick' AND (e.ts AT TIME ZONE 'Asia/Kolkata')::date = d.day)::int AS picks,
-                    (SELECT COUNT(*) FROM site_events e WHERE ((e.name = 'cuppy_ai_gen' AND e.props->>'task' = 'autobuild') OR e.name = 'cuppy_autobuild_ok') AND (e.ts AT TIME ZONE 'Asia/Kolkata')::date = d.day)::int AS autobuilds
-                FROM d ORDER BY d.day
-            `,
-            { rows: [] as Row[] } as never,
-            "cuppy.series",
-        ),
+        p.isSingleDay
+            ? safe(
+                  () => sql`
+                      WITH hrs AS (SELECT generate_series(0, 23) AS hr),
+                      ev AS (
+                          SELECT EXTRACT(HOUR FROM (ts AT TIME ZONE 'Asia/Kolkata'))::int AS hr,
+                                 COUNT(*) FILTER (WHERE name IN ('cuppy_ai_gen','cuppy_ai_ask'))::int AS gens,
+                                 COUNT(*) FILTER (WHERE name = 'cuppy_ai_pick')::int AS picks,
+                                 COUNT(*) FILTER (WHERE (name = 'cuppy_ai_gen' AND props->>'task' = 'autobuild') OR name = 'cuppy_autobuild_ok')::int AS autobuilds
+                          FROM site_events
+                          WHERE name LIKE 'cuppy_%'
+                            AND ts >= ${p.startIso}::timestamptz AND ts < ${p.endIso}::timestamptz
+                          GROUP BY 1
+                      )
+                      SELECT hrs.hr AS bucket,
+                             COALESCE(ev.gens, 0) AS gens,
+                             COALESCE(ev.picks, 0) AS picks,
+                             COALESCE(ev.autobuilds, 0) AS autobuilds
+                      FROM hrs
+                      LEFT JOIN ev ON ev.hr = hrs.hr
+                      ORDER BY hrs.hr
+                  `,
+                  { rows: [] as Row[] } as never,
+                  "cuppy.seriesHourly",
+              )
+            : safe(
+                  () => sql`
+                      WITH d AS (
+                          SELECT generate_series(${p.startDay}::date, ${p.endDay}::date, '1 day')::date AS day
+                      ),
+                      ev AS (
+                          SELECT (ts AT TIME ZONE 'Asia/Kolkata')::date AS day,
+                                 COUNT(*) FILTER (WHERE name IN ('cuppy_ai_gen','cuppy_ai_ask'))::int AS gens,
+                                 COUNT(*) FILTER (WHERE name = 'cuppy_ai_pick')::int AS picks,
+                                 COUNT(*) FILTER (WHERE (name = 'cuppy_ai_gen' AND props->>'task' = 'autobuild') OR name = 'cuppy_autobuild_ok')::int AS autobuilds
+                          FROM site_events
+                          WHERE name LIKE 'cuppy_%'
+                            AND ts >= ${p.startIso}::timestamptz AND ts < ${p.endIso}::timestamptz
+                          GROUP BY 1
+                      )
+                      SELECT to_char(d.day, 'YYYY-MM-DD') AS day,
+                             COALESCE(ev.gens, 0) AS gens,
+                             COALESCE(ev.picks, 0) AS picks,
+                             COALESCE(ev.autobuilds, 0) AS autobuilds
+                      FROM d
+                      LEFT JOIN ev ON ev.day = d.day
+                      ORDER BY d.day
+                  `,
+                  { rows: [] as Row[] } as never,
+                  "cuppy.series",
+              ),
         safe(
             () => sql`
                 SELECT COALESCE(props->>'spice', 'mild') AS key, COUNT(*)::int AS n
                 FROM site_events
-                WHERE name IN ('cuppy_ai_gen','cuppy_ai_ask') AND ts > NOW() - (${days}::int * INTERVAL '1 day')
+                WHERE name IN ('cuppy_ai_gen','cuppy_ai_ask') AND ts >= ${p.startIso}::timestamptz AND ts < ${p.endIso}::timestamptz
                 GROUP BY 1 ORDER BY 2 DESC
             `,
             { rows: [] as Row[] } as never,
@@ -625,7 +1094,7 @@ export async function getCuppyAdminStats(days: number) {
             () => sql`
                 SELECT COALESCE(props->>'tone', 'auto') AS key, COUNT(*)::int AS n
                 FROM site_events
-                WHERE name IN ('cuppy_ai_gen','cuppy_ai_ask') AND ts > NOW() - (${days}::int * INTERVAL '1 day')
+                WHERE name IN ('cuppy_ai_gen','cuppy_ai_ask') AND ts >= ${p.startIso}::timestamptz AND ts < ${p.endIso}::timestamptz
                 GROUP BY 1 ORDER BY 2 DESC LIMIT 14
             `,
             { rows: [] as Row[] } as never,
@@ -639,7 +1108,7 @@ export async function getCuppyAdminStats(days: number) {
                     COUNT(*) FILTER (WHERE name = 'cuppy_ai_pick')::int AS picks
                 FROM site_events
                 WHERE name IN ('cuppy_ai_gen','cuppy_ai_ask','cuppy_ai_pick')
-                  AND ts > NOW() - (${days}::int * INTERVAL '1 day')
+                  AND ts >= ${p.startIso}::timestamptz AND ts < ${p.endIso}::timestamptz
                 GROUP BY 1 ORDER BY 2 DESC
             `,
             { rows: [] as Row[] } as never,
@@ -651,7 +1120,7 @@ export async function getCuppyAdminStats(days: number) {
                     CASE WHEN props->>'cached' = 'true' THEN 'memory-cache (0ms)' ELSE COALESCE(props->>'engine', 'gemini-3.5-flash-lite') END AS key,
                     COUNT(*)::int AS n
                 FROM site_events
-                WHERE name = 'cuppy_ai_gen' AND ts > NOW() - (${days}::int * INTERVAL '1 day')
+                WHERE name = 'cuppy_ai_gen' AND ts >= ${p.startIso}::timestamptz AND ts < ${p.endIso}::timestamptz
                 GROUP BY 1 ORDER BY 2 DESC
             `,
             { rows: [] as Row[] } as never,
@@ -661,7 +1130,7 @@ export async function getCuppyAdminStats(days: number) {
             () => sql`
                 SELECT EXTRACT(HOUR FROM (ts AT TIME ZONE 'Asia/Kolkata'))::int AS hr, COUNT(*)::int AS n
                 FROM site_events
-                WHERE name IN ('cuppy_ai_gen','cuppy_ai_ask') AND ts > NOW() - (${days}::int * INTERVAL '1 day')
+                WHERE name IN ('cuppy_ai_gen','cuppy_ai_ask') AND ts >= ${p.startIso}::timestamptz AND ts < ${p.endIso}::timestamptz
                 GROUP BY 1 ORDER BY 2 DESC LIMIT 8
             `,
             { rows: [] as Row[] } as never,
@@ -720,6 +1189,7 @@ export async function getCuppyAdminStats(days: number) {
     };
 
     return {
+        period: p,
         config,
         envStatus: {
             geminiReady: Boolean((process.env.GEMINI_API_KEY || "").trim()),
@@ -760,7 +1230,7 @@ export async function getCuppyAdminStats(days: number) {
             withoutAi: roiMap.get("without_ai") || { wishes: 0, opened: 0, finales: 0, makeOwn: 0, vaultClaims: 0 },
         },
         series: series.rows.map((r) => ({
-            day: str(r.day).slice(0, 10),
+            day: p.isSingleDay ? fmtHourShort(num(r.bucket)) : str(r.day).slice(0, 10),
             gens: num(r.gens),
             picks: num(r.picks),
             autobuilds: num(r.autobuilds),
@@ -788,5 +1258,635 @@ export async function getCuppyAdminStats(days: number) {
                 created: str(r.created_at),
             })),
         },
+    };
+}
+
+/* ======================= 12. Live Pulse, DB Quota & Security Log ======================= */
+
+export interface AdminSecurityAuditItem {
+    type: "login_ok" | "otp_sent" | "blocked_attempt" | "revoked_all";
+    detail: string;
+    device: string;
+    country: string;
+    at: string;
+}
+
+function humanLiveEvent(name: string, path: string, props: Record<string, unknown> | null): { icon: string; text: string } {
+    switch (name) {
+        case "wizard_create_ok":
+            return { icon: "🎉", text: "Created a new wish surprise" };
+        case "share_whatsapp":
+            return { icon: "📲", text: "Shared wish link on WhatsApp" };
+        case "share_copy":
+            return { icon: "🔗", text: "Copied wish link to share" };
+        case "wish_open":
+            return { icon: "🎂", text: "Recipient opened a wish" };
+        case "wish_finale":
+            return { icon: "🎆", text: "Recipient reached Grand Finale" };
+        case "wish_make_own":
+            return { icon: "🔁", text: "Recipient clicked Make Your Own" };
+        case "wizard_open":
+            return { icon: "🪄", text: "Opened Create Wizard" };
+        case "cuppy_ai_gen":
+            return { icon: "🧁", text: `Used Cuppy AI (${str(props?.task || "message")})` };
+        case "vault_claim":
+            return { icon: "🛡️", text: "Claimed Memory Vault spot" };
+        case "giveaway_submit":
+            return { icon: "🎁", text: "Submitted ReelFest entry" };
+        case "cta_click":
+            return { icon: "👆", text: `Clicked CTA on ${path || "/"}` };
+        default:
+            return { icon: "👀", text: `Viewed ${path.startsWith("/wish/") ? "a wish link" : path || "/"}` };
+    }
+}
+
+export async function getLivePulseAndHealth() {
+    await ensureAnalytics().catch(() => {});
+    const [combined, feedRows, secLog, epochRow] = await Promise.all([
+        safe(
+            () => sql`
+                SELECT
+                    (SELECT COUNT(DISTINCT sid)::int FROM site_events WHERE ts >= NOW() - INTERVAL '15 minutes') AS active_15m,
+                    (SELECT COUNT(DISTINCT sid)::int FROM site_events WHERE ts >= NOW() - INTERVAL '15 minutes' AND name IN ('wizard_open','wizard_step','cuppy_ai_gen','cuppy_autobuild_start')) AS wizard_15m,
+                    (SELECT COUNT(DISTINCT sid)::int FROM site_events WHERE ts >= NOW() - INTERVAL '60 minutes') AS active_1h,
+                    (SELECT COUNT(*)::int FROM wish_ledger WHERE created_at >= NOW() - INTERVAL '60 minutes') AS created_1h,
+                    (SELECT COUNT(*)::int FROM wish_ledger WHERE opened_at >= NOW() - INTERVAL '60 minutes') AS opened_1h,
+                    ROUND(pg_database_size(current_database()) / 1048576.0, 1)::float AS db_mb,
+                    (SELECT GREATEST(0, COALESCE(reltuples, 0))::bigint FROM pg_class WHERE relname = 'site_events' LIMIT 1) AS est_events,
+                    (SELECT COUNT(*)::int FROM wish_ledger) AS total_ledger
+            `,
+            { rows: [] as Row[] } as never,
+            "live.combined",
+        ),
+        safe(
+            () => sql`
+                SELECT ts, name, COALESCE(path, '/') AS path, COALESCE(device, 'mobile') AS device,
+                       COALESCE(country, 'IN') AS country, COALESCE(src, 'direct') AS src, props
+                FROM site_events
+                WHERE name IN ('page_view','cta_click','wizard_open','wizard_create_ok','share_whatsapp','share_copy','wish_open','wish_finale','wish_make_own','cuppy_ai_gen','vault_claim','giveaway_submit')
+                ORDER BY ts DESC
+                LIMIT 10
+            `,
+            { rows: [] as Row[] } as never,
+            "live.feed",
+        ),
+        safe(() => kvGet<{ items?: AdminSecurityAuditItem[] }>("admin_security_log"), null, "live.secLog"),
+        safe(() => kvGet<{ epoch?: number; revokedAt?: string }>("admin_session_epoch"), null, "live.epoch"),
+    ]);
+
+    const c = combined.rows[0] || {};
+    const items = Array.isArray(secLog?.v?.items) ? secLog.v.items : [];
+
+    return {
+        active15m: num(c.active_15m),
+        inWizard15m: num(c.wizard_15m),
+        active1h: num(c.active_1h),
+        created1h: num(c.created_1h),
+        opened1h: num(c.opened_1h),
+        feed: feedRows.rows.map((r) => {
+            const props = (r.props && typeof r.props === "object" ? (r.props as Record<string, unknown>) : null);
+            const h = humanLiveEvent(str(r.name), str(r.path), props);
+            return {
+                ts: str(r.ts),
+                icon: h.icon,
+                text: h.text,
+                device: str(r.device),
+                country: str(r.country),
+                src: str(r.src),
+            };
+        }),
+        neonQuota: {
+            usedMb: Number(c.db_mb || 0),
+            limitMb: 1024, // Neon Free Tier 1 GB storage limit
+            estEvents: num(c.est_events),
+            totalLedger: num(c.total_ledger),
+        },
+        security: {
+            epoch: Math.max(1, num(epochRow?.v?.epoch) || 1),
+            revokedAt: str(epochRow?.v?.revokedAt),
+            blockedCount: items.filter((i) => i.type === "blocked_attempt").length,
+            loginsCount: items.filter((i) => i.type === "login_ok").length,
+            recent: items.slice(0, 8),
+        },
+    };
+}
+
+/* ======================= 13. Viral Loop & K-Factor Stats ======================= */
+
+export async function getViralStats(periodArg: AdminPeriodArg) {
+    const p = resolveAdminPeriod(periodArg);
+    await ensureAnalytics().catch(() => {});
+
+    const [mRows, topRows] = await Promise.all([
+        safe(
+            () => sql`
+                SELECT
+                    (SELECT COUNT(*)::int FROM wish_ledger WHERE opened_at >= ${p.startIso}::timestamptz AND opened_at < ${p.endIso}::timestamptz) AS wishes_opened,
+                    COUNT(DISTINCT (sid, wish_id)) FILTER (WHERE name = 'wish_open')::int AS open_sessions,
+                    COUNT(DISTINCT (sid, wish_id)) FILTER (WHERE name = 'wish_finale')::int AS finale_sessions,
+                    COUNT(*) FILTER (WHERE name = 'wish_make_own')::int AS make_own_clicks,
+                    COUNT(DISTINCT sid) FILTER (WHERE src = 'wish' AND name = 'page_view')::int AS viral_visitors,
+                    COUNT(DISTINCT sid) FILTER (WHERE src = 'wish' AND name IN ('wizard_create_ok','game_maker_create'))::int AS viral_creators
+                FROM site_events
+                WHERE ts >= ${p.startIso}::timestamptz AND ts < ${p.endIso}::timestamptz
+            `,
+            { rows: [] as Row[] } as never,
+            "viral.metrics",
+        ),
+        safe(
+            () => sql`
+                WITH rec AS (
+                    SELECT
+                        wish_id,
+                        COUNT(*) FILTER (WHERE name = 'wish_make_own')::int AS make_own,
+                        COUNT(DISTINCT sid) FILTER (WHERE name = 'wish_finale')::int AS finales
+                    FROM site_events
+                    WHERE wish_id IS NOT NULL AND ts >= ${p.startIso}::timestamptz AND ts < ${p.endIso}::timestamptz
+                    GROUP BY wish_id
+                )
+                SELECT
+                    l.wish_id,
+                    l.views,
+                    COALESCE(l.style, 'cinematic') AS style,
+                    COALESCE(l.wish_type, 'birthday') AS wish_type,
+                    l.created_at,
+                    COALESCE(rec.make_own, 0)::int AS make_own,
+                    COALESCE(rec.finales, 0)::int AS finales,
+                    (w.id IS NOT NULL) AS still_active
+                FROM wish_ledger l
+                LEFT JOIN rec ON rec.wish_id = l.wish_id
+                LEFT JOIN wishes w ON w.id = l.wish_id
+                WHERE ((l.created_at >= ${p.startIso}::timestamptz AND l.created_at < ${p.endIso}::timestamptz) OR COALESCE(rec.make_own, 0) > 0)
+                  AND (l.views > 0 OR COALESCE(rec.make_own, 0) > 0)
+                ORDER BY COALESCE(rec.make_own, 0) DESC, l.views DESC
+                LIMIT 8
+            `,
+            { rows: [] as Row[] } as never,
+            "viral.top",
+        ),
+    ]);
+
+    const m = mRows.rows[0] || {};
+    const denom = Math.max(num(m.wishes_opened), num(m.open_sessions));
+    const viralCreators = num(m.viral_creators);
+    const kFactor = denom > 0 ? viralCreators / denom : 0;
+
+    return {
+        wishesOpened: num(m.wishes_opened),
+        openSessions: num(m.open_sessions),
+        finaleSessions: num(m.finale_sessions),
+        makeOwnClicks: num(m.make_own_clicks),
+        viralVisitors: num(m.viral_visitors),
+        viralCreators,
+        kFactor,
+        per100Opened: kFactor * 100,
+        topWishes: topRows.rows.map((r) => ({
+            wishId: str(r.wish_id),
+            views: num(r.views),
+            style: str(r.style),
+            wishType: str(r.wish_type),
+            createdAt: str(r.created_at),
+            makeOwn: num(r.make_own),
+            finales: num(r.finales),
+            stillActive: Boolean(r.still_active),
+        })),
+    };
+}
+
+/* ======================= 14. Behavior Explorer (Heatmap, Flow, Session Stories, Waterfall) ======================= */
+
+export interface SessionStoryEvent {
+    offsetSec: number;
+    timeIst: string;
+    name: string;
+    icon: string;
+    label: string;
+    detail: string;
+    tone: "entry" | "cta" | "wizard" | "ai" | "success" | "share" | "wish" | "error";
+}
+
+export interface SessionStory {
+    sid: string;
+    startedAt: string;
+    startedIst: string;
+    durationSecs: number;
+    device: string;
+    browser: string;
+    country: string;
+    src: string;
+    entryPath: string;
+    outcome: "shared_wish" | "created_wish" | "abandoned_wizard" | "opened_wish" | "browsed";
+    lastWizardStep: string;
+    eventCount: number;
+    events: SessionStoryEvent[];
+}
+
+function describeStoryEvent(
+    name: string,
+    path: string,
+    props: Record<string, unknown> | null,
+): { icon: string; label: string; detail: string; tone: SessionStoryEvent["tone"] } {
+    const cleanPath = path.startsWith("/wish/") || path.startsWith("/w/") ? "/wish/[link]" : path || "/";
+    switch (name) {
+        case "page_view":
+            return { icon: "🚪", label: `Viewed ${cleanPath}`, detail: "", tone: "entry" };
+        case "cta_click":
+            return {
+                icon: "👆",
+                label: `Clicked "${str(props?.label || "Create")}"`,
+                detail: str(props?.to) ? `→ ${str(props?.to)}` : `on ${cleanPath}`,
+                tone: "cta",
+            };
+        case "wizard_open":
+            return { icon: "🪄", label: "Opened Create Wizard", detail: cleanPath, tone: "wizard" };
+        case "wizard_mode":
+            return { icon: "🎛️", label: `Chose mode: ${str(props?.mode || "standard")}`, detail: "", tone: "wizard" };
+        case "wizard_step":
+            return {
+                icon: "👣",
+                label: `Wizard step: ${str(props?.step || "step")}`,
+                detail: props?.idx !== undefined ? `Step #${num(props.idx) + 1}` : "",
+                tone: "wizard",
+            };
+        case "cuppy_ai_gen":
+        case "cuppy_ai_ask":
+            return {
+                icon: "🧁",
+                label: `Asked Cuppy AI (${str(props?.task || "message")})`,
+                detail: str(props?.tone || ""),
+                tone: "ai",
+            };
+        case "cuppy_ai_pick":
+            return { icon: "🧁", label: "Applied Cuppy AI text", detail: str(props?.task || ""), tone: "ai" };
+        case "cuppy_autobuild_start":
+            return { icon: "⚡", label: "Started 1-Line Auto-Build", detail: "", tone: "ai" };
+        case "cuppy_autobuild_ok":
+            return { icon: "⚡", label: "Completed 1-Line Auto-Build", detail: "", tone: "success" };
+        case "wizard_create_ok":
+            return {
+                icon: "🎉",
+                label: "Created Birthday/Anniversary Wish!",
+                detail: props?.secs ? `Took ${Math.round(num(props.secs))}s` : "",
+                tone: "success",
+            };
+        case "game_maker_create":
+            return { icon: "🎮", label: `Created standalone game (${str(props?.game || "game")})`, detail: "", tone: "success" };
+        case "share_whatsapp":
+            return { icon: "📲", label: "Shared wish on WhatsApp", detail: "", tone: "share" };
+        case "share_copy":
+            return { icon: "🔗", label: "Copied wish link", detail: "", tone: "share" };
+        case "share_preview":
+            return { icon: "👀", label: "Previewed own wish", detail: "", tone: "wizard" };
+        case "wish_open":
+            return { icon: "🎂", label: "Opened a wish surprise", detail: str(props?.style || ""), tone: "wish" };
+        case "wish_slide":
+            return {
+                icon: "🎞️",
+                label: `Viewed slide: ${str(props?.block || "slide")}`,
+                detail: props?.ms ? `${(num(props.ms) / 1000).toFixed(1)}s` : "",
+                tone: "wish",
+            };
+        case "wish_gate":
+            return {
+                icon: "🧩",
+                label: `Gate ${str(props?.how) === "auto" ? "auto-skipped" : "solved"}`,
+                detail: str(props?.block || ""),
+                tone: "wish",
+            };
+        case "game_candles":
+            return { icon: "🕯️", label: "Blew birthday candles", detail: str(props?.method || ""), tone: "wish" };
+        case "wish_finale":
+            return { icon: "🎆", label: "Reached Grand Finale!", detail: "", tone: "success" };
+        case "wish_make_own":
+            return { icon: "🔁", label: "Clicked Make Your Own Wish", detail: "", tone: "cta" };
+        case "vault_view":
+            return { icon: "🛡️", label: "Saw Memory Vault card", detail: "", tone: "wish" };
+        case "vault_claim":
+            return { icon: "🛡️", label: "Claimed Memory Vault!", detail: str(props?.plan || ""), tone: "success" };
+        case "upload_fail":
+        case "wizard_create_fail":
+        case "js_error":
+        case "api_error":
+            return {
+                icon: "⚠️",
+                label: `Issue: ${name}`,
+                detail: str(props?.reason || props?.msg || "").slice(0, 70),
+                tone: "error",
+            };
+        default:
+            return { icon: "•", label: name, detail: cleanPath, tone: "entry" };
+    }
+}
+
+export async function getBehaviorExplorer(periodArg: AdminPeriodArg) {
+    const p = resolveAdminPeriod(periodArg);
+    await ensureAnalytics().catch(() => {});
+
+    const [heatVisitors, heatLedger, flowSrcRows, flowSurfaceRows, flowStageRow, sessionRows, recipientData] =
+        await Promise.all([
+            safe(
+                () => sql`
+                    SELECT
+                        EXTRACT(ISODOW FROM (ts AT TIME ZONE 'Asia/Kolkata'))::int AS dow,
+                        EXTRACT(HOUR FROM (ts AT TIME ZONE 'Asia/Kolkata'))::int AS hr,
+                        COUNT(DISTINCT sid)::int AS n
+                    FROM site_events
+                    WHERE name = 'page_view'
+                      AND ts >= ${p.startIso}::timestamptz AND ts < ${p.endIso}::timestamptz
+                    GROUP BY 1, 2
+                `,
+                { rows: [] as Row[] } as never,
+                "beh.heatVisitors",
+            ),
+            safe(
+                () => sql`
+                    SELECT
+                        dow, hr,
+                        SUM(created)::int AS created,
+                        SUM(opened)::int AS opened
+                    FROM (
+                        SELECT
+                            EXTRACT(ISODOW FROM (created_at AT TIME ZONE 'Asia/Kolkata'))::int AS dow,
+                            EXTRACT(HOUR FROM (created_at AT TIME ZONE 'Asia/Kolkata'))::int AS hr,
+                            COUNT(*)::int AS created,
+                            0::int AS opened
+                        FROM wish_ledger
+                        WHERE created_at >= ${p.startIso}::timestamptz AND created_at < ${p.endIso}::timestamptz
+                        GROUP BY 1, 2
+                        UNION ALL
+                        SELECT
+                            EXTRACT(ISODOW FROM (opened_at AT TIME ZONE 'Asia/Kolkata'))::int AS dow,
+                            EXTRACT(HOUR FROM (opened_at AT TIME ZONE 'Asia/Kolkata'))::int AS hr,
+                            0::int AS created,
+                            COUNT(*)::int AS opened
+                        FROM wish_ledger
+                        WHERE opened_at >= ${p.startIso}::timestamptz AND opened_at < ${p.endIso}::timestamptz
+                        GROUP BY 1, 2
+                    ) u
+                    GROUP BY 1, 2
+                `,
+                { rows: [] as Row[] } as never,
+                "beh.heatLedger",
+            ),
+            safe(
+                () => sql`
+                    WITH first_ev AS (
+                        SELECT DISTINCT ON (sid) sid, COALESCE(src, 'direct') AS src
+                        FROM site_events
+                        WHERE sid IS NOT NULL
+                          AND ts >= ${p.startIso}::timestamptz AND ts < ${p.endIso}::timestamptz
+                        ORDER BY sid, ts ASC
+                    )
+                    SELECT
+                        CASE
+                            WHEN src = 'google' OR src = 'search-other' THEN 'Google / Search'
+                            WHEN src = 'instagram' OR src = 'facebook' THEN 'Instagram / Social'
+                            WHEN src = 'whatsapp' THEN 'WhatsApp'
+                            WHEN src = 'wish' THEN 'Viral Wish (?ref=wish)'
+                            WHEN src IN ('chatgpt','perplexity','gemini','claude','copilot') THEN 'AI Search (ChatGPT+)'
+                            WHEN src = 'direct' OR src = 'internal' THEN 'Direct / Typed'
+                            ELSE 'Other Referrals'
+                        END AS key,
+                        COUNT(*)::int AS n
+                    FROM first_ev
+                    GROUP BY 1
+                    ORDER BY 2 DESC
+                `,
+                { rows: [] as Row[] } as never,
+                "beh.flowSrc",
+            ),
+            safe(
+                () => sql`
+                    WITH first_pv AS (
+                        SELECT DISTINCT ON (sid) sid, COALESCE(path, '/') AS path
+                        FROM site_events
+                        WHERE sid IS NOT NULL AND name = 'page_view'
+                          AND ts >= ${p.startIso}::timestamptz AND ts < ${p.endIso}::timestamptz
+                        ORDER BY sid, ts ASC
+                    )
+                    SELECT
+                        CASE
+                            WHEN path = '/' THEN 'Homepage (/)'
+                            WHEN path LIKE '/create%' OR path LIKE '/anniversary%' THEN 'Create Wizard'
+                            WHEN path LIKE '/wish/%' OR path LIKE '/w/%' THEN 'Opened a Wish Link'
+                            WHEN path LIKE '/blog%' THEN 'Blog Articles'
+                            WHEN path LIKE '/giveaway%' OR path LIKE '/games%' OR path LIKE '/birthday-wishes-game%' THEN 'Games & ReelFest'
+                            ELSE 'Other Pages'
+                        END AS key,
+                        COUNT(*)::int AS n
+                    FROM first_pv
+                    GROUP BY 1
+                    ORDER BY 2 DESC
+                `,
+                { rows: [] as Row[] } as never,
+                "beh.flowSurface",
+            ),
+            safe(
+                () => sql`
+                    WITH s AS (
+                        SELECT
+                            sid,
+                            BOOL_OR(name = 'page_view') AS visited,
+                            BOOL_OR(name IN ('wizard_open','wizard_step')) AS opened_wizard,
+                            BOOL_OR(name = 'wizard_step' AND COALESCE(props->>'step','') IN ('name','message','photos','blocks','games')) AS filled_content,
+                            BOOL_OR(name = 'wizard_step' AND props->>'step' = 'review') AS reached_review,
+                            BOOL_OR(name IN ('wizard_create_ok','game_maker_create')) AS created_wish,
+                            BOOL_OR(name IN ('share_whatsapp','share_copy')) AS shared_wish
+                        FROM site_events
+                        WHERE sid IS NOT NULL
+                          AND ts >= ${p.startIso}::timestamptz AND ts < ${p.endIso}::timestamptz
+                        GROUP BY sid
+                    )
+                    SELECT
+                        COUNT(*) FILTER (WHERE visited)::int AS visited,
+                        COUNT(*) FILTER (WHERE opened_wizard)::int AS opened_wizard,
+                        COUNT(*) FILTER (WHERE filled_content)::int AS filled_content,
+                        COUNT(*) FILTER (WHERE reached_review)::int AS reached_review,
+                        COUNT(*) FILTER (WHERE created_wish)::int AS created_wish,
+                        COUNT(*) FILTER (WHERE shared_wish)::int AS shared_wish,
+                        COUNT(*) FILTER (WHERE opened_wizard AND NOT created_wish)::int AS abandoned_wizard
+                    FROM s
+                `,
+                { rows: [] as Row[] } as never,
+                "beh.flowStages",
+            ),
+            safe(
+                () => sql`
+                    WITH recent_sids AS (
+                        SELECT
+                            sid,
+                            MIN(ts) AS started_at,
+                            MAX(ts) AS ended_at,
+                            COUNT(*)::int AS ev_count,
+                            BOOL_OR(name IN ('wizard_open','wizard_step','wizard_create_ok','wish_open')) AS interesting
+                        FROM site_events
+                        WHERE sid IS NOT NULL
+                          AND name <> 'vitals'
+                          AND ts >= ${p.startIso}::timestamptz AND ts < ${p.endIso}::timestamptz
+                        GROUP BY sid
+                        HAVING COUNT(*) >= 2 OR BOOL_OR(name IN ('wizard_open','wizard_create_ok','wish_open'))
+                        ORDER BY MAX(ts) DESC
+                        LIMIT 45
+                    )
+                    SELECT
+                        rs.sid,
+                        rs.started_at,
+                        EXTRACT(EPOCH FROM (rs.ended_at - rs.started_at))::int AS dur_secs,
+                        rs.ev_count,
+                        (
+                            SELECT jsonb_agg(
+                                jsonb_build_object(
+                                    'ts', sub.ts,
+                                    'name', sub.name,
+                                    'path', COALESCE(sub.path, '/'),
+                                    'src', COALESCE(sub.src, 'direct'),
+                                    'device', COALESCE(sub.device, 'mobile'),
+                                    'browser', COALESCE(sub.browser, 'Chrome'),
+                                    'country', COALESCE(sub.country, 'IN'),
+                                    'props', sub.props
+                                ) ORDER BY sub.ts ASC
+                            )
+                            FROM (
+                                SELECT ts, name, path, src, device, browser, country, props
+                                FROM site_events e
+                                WHERE e.sid = rs.sid
+                                  AND e.name <> 'vitals'
+                                  AND e.ts >= ${p.startIso}::timestamptz AND e.ts < ${p.endIso}::timestamptz
+                                ORDER BY e.ts ASC
+                                LIMIT 25
+                            ) sub
+                        ) AS timeline
+                    FROM recent_sids rs
+                    ORDER BY rs.started_at DESC
+                `,
+                { rows: [] as Row[] } as never,
+                "beh.sessions",
+            ),
+            getRecipient(p),
+        ]);
+
+    // Build 7x24 matrices (index 0 = Mon .. 6 = Sun, hour 0..23)
+    const makeGrid = () => Array.from({ length: 7 }, () => Array.from({ length: 24 }, () => 0));
+    const visGrid = makeGrid();
+    const creGrid = makeGrid();
+    const opnGrid = makeGrid();
+
+    for (const r of heatVisitors.rows) {
+        const d = num(r.dow) - 1;
+        const h = num(r.hr);
+        if (d >= 0 && d < 7 && h >= 0 && h < 24) visGrid[d][h] = num(r.n);
+    }
+    for (const r of heatLedger.rows) {
+        const d = num(r.dow) - 1;
+        const h = num(r.hr);
+        if (d >= 0 && d < 7 && h >= 0 && h < 24) {
+            creGrid[d][h] = num(r.created);
+            opnGrid[d][h] = num(r.opened);
+        }
+    }
+
+    // Parse session stories
+    const sessions: SessionStory[] = sessionRows.rows.map((r) => {
+        const rawList = Array.isArray(r.timeline) ? (r.timeline as Array<Record<string, unknown>>) : [];
+        const startMs = Date.parse(str(r.started_at)) || Date.now();
+        const first = rawList[0] || {};
+        let hasWizard = false;
+        let hasCreate = false;
+        let hasShare = false;
+        let hasWishOpen = false;
+        let lastWizardStep = "";
+
+        const events: SessionStoryEvent[] = rawList.map((ev) => {
+            const evName = str(ev.name);
+            const evPath = str(ev.path || "/");
+            const evProps = ev.props && typeof ev.props === "object" ? (ev.props as Record<string, unknown>) : null;
+            if (evName === "wizard_open" || evName === "wizard_step") hasWizard = true;
+            if (evName === "wizard_step" && evProps?.step) lastWizardStep = str(evProps.step);
+            if (evName === "wizard_create_ok" || evName === "game_maker_create") hasCreate = true;
+            if (evName === "share_whatsapp" || evName === "share_copy") hasShare = true;
+            if (evName === "wish_open") hasWishOpen = true;
+
+            const evMs = Date.parse(str(ev.ts)) || startMs;
+            const d = describeStoryEvent(evName, evPath, evProps);
+            return {
+                offsetSec: Math.max(0, Math.round((evMs - startMs) / 1000)),
+                timeIst: new Date(evMs).toLocaleTimeString("en-IN", {
+                    hour: "2-digit",
+                    minute: "2-digit",
+                    second: "2-digit",
+                    timeZone: "Asia/Kolkata",
+                }),
+                name: evName,
+                icon: d.icon,
+                label: d.label,
+                detail: d.detail,
+                tone: d.tone,
+            };
+        });
+
+        const outcome: SessionStory["outcome"] = hasShare
+            ? "shared_wish"
+            : hasCreate
+              ? "created_wish"
+              : hasWizard
+                ? "abandoned_wizard"
+                : hasWishOpen
+                  ? "opened_wish"
+                  : "browsed";
+
+        const rawEntry = str(first.path || "/");
+        return {
+            sid: str(r.sid).slice(0, 8),
+            startedAt: str(r.started_at),
+            startedIst: new Date(startMs).toLocaleString("en-IN", {
+                day: "numeric",
+                month: "short",
+                hour: "2-digit",
+                minute: "2-digit",
+                timeZone: "Asia/Kolkata",
+            }),
+            durationSecs: Math.max(0, num(r.dur_secs)),
+            device: str(first.device || "mobile"),
+            browser: str(first.browser || "Chrome"),
+            country: str(first.country || "IN"),
+            src: str(first.src || "direct"),
+            entryPath: rawEntry.startsWith("/wish/") || rawEntry.startsWith("/w/") ? "/wish/[link]" : rawEntry,
+            outcome,
+            lastWizardStep,
+            eventCount: num(r.ev_count),
+            events,
+        };
+    });
+
+    const st = flowStageRow.rows[0] || {};
+    const exitMap = new Map(recipientData.exits.map((e) => [e.key, e.n]));
+
+    return {
+        period: p,
+        heatmap: {
+            visitors: visGrid,
+            created: creGrid,
+            opened: opnGrid,
+        },
+        journey: {
+            sources: counts(flowSrcRows.rows),
+            surfaces: counts(flowSurfaceRows.rows),
+            stages: {
+                visited: num(st.visited),
+                openedWizard: num(st.opened_wizard),
+                filledContent: num(st.filled_content),
+                reachedReview: num(st.reached_review),
+                createdWish: num(st.created_wish),
+                sharedWish: num(st.shared_wish),
+                abandonedWizard: num(st.abandoned_wizard),
+            },
+        },
+        sessions,
+        waterfall: recipientData.slides.slice(0, 12).map((s) => ({
+            key: s.key,
+            views: s.n,
+            medSecs: Number((s.medMs / 1000).toFixed(1)),
+            exits: exitMap.get(s.key) || 0,
+        })),
     };
 }

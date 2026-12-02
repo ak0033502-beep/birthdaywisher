@@ -1,6 +1,7 @@
 import "@/lib/netFix";
 import crypto from "crypto";
 import { sql } from "@vercel/postgres";
+import { resolveAdminPeriod, type AdminPeriodArg } from "@/lib/adminStats";
 import { kvGet, kvSet } from "@/lib/analytics";
 import {
     GIVEAWAY_PRIZES,
@@ -463,10 +464,9 @@ export async function unsubscribeGiveawayEmail(token: string): Promise<boolean> 
     return res.rows.length > 0;
 }
 
-export async function getAdminGiveawayDashboard(days = 30) {
+export async function getAdminGiveawayDashboard(periodArg: AdminPeriodArg = 30) {
     await ensureGiveawayDb();
-    const safeDays = Math.max(1, Math.min(90, Math.round(days || 30)));
-    const chartDays = Math.min(safeDays, 14);
+    const p = resolveAdminPeriod(periodArg);
 
     const [config, entriesRes, trafficSummaryRes, dailyRes, countryRes, sourceRes] = await Promise.all([
         getGiveawayConfig(true),
@@ -515,15 +515,11 @@ export async function getAdminGiveawayDashboard(days = 30) {
                       AND (COALESCE(props->>'label', '') LIKE 'giveaway_%' OR COALESCE(props->>'to', '') = '/giveaway')
                 )::int AS promo_clicks
             FROM site_events
-            WHERE ts >= NOW() - (${safeDays} * INTERVAL '1 day')
+            WHERE ts >= ${p.startIso}::timestamptz AND ts < ${p.endIso}::timestamptz
         `.catch(() => ({ rows: [{}] })),
         sql`
             WITH days AS (
-                SELECT generate_series(
-                    (NOW() AT TIME ZONE 'Asia/Kolkata')::date - (${chartDays - 1} * INTERVAL '1 day'),
-                    (NOW() AT TIME ZONE 'Asia/Kolkata')::date,
-                    INTERVAL '1 day'
-                )::date AS d
+                SELECT generate_series(${p.startDay}::date, ${p.endDay}::date, INTERVAL '1 day')::date AS d
             ),
             ev AS (
                 SELECT (ts AT TIME ZONE 'Asia/Kolkata')::date AS d,
@@ -533,7 +529,7 @@ export async function getAdminGiveawayDashboard(days = 30) {
                        COUNT(*) FILTER (WHERE name = 'giveaway_popup_view')::int AS popup_views,
                        COUNT(*) FILTER (WHERE name = 'giveaway_popup_click')::int AS popup_clicks
                 FROM site_events
-                WHERE ts >= NOW() - (${chartDays + 1} * INTERVAL '1 day')
+                WHERE ts >= ${p.startIso}::timestamptz AND ts < ${p.endIso}::timestamptz
                 GROUP BY 1
             )
             SELECT TO_CHAR(days.d, 'DD Mon') AS day,
@@ -549,7 +545,7 @@ export async function getAdminGiveawayDashboard(days = 30) {
                    COUNT(DISTINCT sid)::int AS n
             FROM site_events
             WHERE ((name = 'page_view' AND path = '/giveaway') OR name = 'giveaway_view')
-              AND ts >= NOW() - (${safeDays} * INTERVAL '1 day')
+              AND ts >= ${p.startIso}::timestamptz AND ts < ${p.endIso}::timestamptz
             GROUP BY 1
             ORDER BY n DESC
             LIMIT 8
@@ -559,7 +555,7 @@ export async function getAdminGiveawayDashboard(days = 30) {
                    COUNT(DISTINCT sid)::int AS n
             FROM site_events
             WHERE ((name = 'page_view' AND path = '/giveaway') OR name = 'giveaway_view')
-              AND ts >= NOW() - (${safeDays} * INTERVAL '1 day')
+              AND ts >= ${p.startIso}::timestamptz AND ts < ${p.endIso}::timestamptz
             GROUP BY 1
             ORDER BY n DESC
             LIMIT 8

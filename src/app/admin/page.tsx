@@ -2,10 +2,44 @@ import { Suspense } from "react";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { isAdmin } from "@/lib/adminAuth";
-import { backfillLedger, getCuppyAdminStats, getDevices, getErrors, getFunnel, getLastAdminDbError, getOverview, getRecipient, getReviews, getTraffic, getVaultAdminStats, getWishOps, getWizard } from "@/lib/adminStats";
+import {
+    backfillLedger,
+    getBehaviorExplorer,
+    getCuppyAdminStats,
+    getDevices,
+    getErrors,
+    getFunnel,
+    getLastAdminDbError,
+    getLivePulseAndHealth,
+    getOverview,
+    getRecipient,
+    getReviews,
+    getTodayIstYmd,
+    getTraffic,
+    getVaultAdminStats,
+    getViralStats,
+    getWishOps,
+    getWizard,
+    listAdminMonths,
+    resolveAdminPeriod,
+    type AdminPeriod,
+} from "@/lib/adminStats";
 import { buildInsights, stepLabel } from "@/lib/adminInsights";
-import { Bars, Card, Funnel, Kpi, LineChart, Table, fmt, pct } from "@/components/admin/charts";
-import { CleanupButton, DeleteWishForm, HealthCheck, IndexNowButton, LogoutButton } from "@/components/admin/AdminClient";
+import {
+    AttentionWaterfall,
+    Bars,
+    Card,
+    DonutChart,
+    Funnel,
+    GaugeMeter,
+    JourneyFlow,
+    Kpi,
+    Table,
+    fmt,
+    pct,
+} from "@/components/admin/charts";
+import { HeatmapExplorer, InteractiveLineChart, SessionStoryExplorer } from "@/components/admin/BehaviorClient";
+import { AdminPeriodBar, CleanupButton, DeleteWishForm, HealthCheck, IndexNowButton, LogoutButton, RevokeAllButton } from "@/components/admin/AdminClient";
 import { CuppyEngineMonitor, CuppyPlayground, CuppySwitchboard } from "@/components/admin/CuppyAdminClient";
 import { GiveawayAdminPanel } from "@/components/admin/GiveawayAdminClient";
 import { getAdminGiveawayDashboard } from "@/lib/giveaway";
@@ -17,6 +51,7 @@ export const maxDuration = 60;
 
 const TABS = [
     { id: "overview", t: "📊 Overview" },
+    { id: "behavior", t: "🧭 Behavior & Live" },
     { id: "ai", t: "🧁 Cuppy AI" },
     { id: "giveaway", t: "🎁 ReelFest" },
     { id: "funnel", t: "🔁 Funnel" },
@@ -55,36 +90,69 @@ function AdminSkeleton() {
     );
 }
 
-export default async function AdminPage({ searchParams }: { searchParams: Promise<{ tab?: string; days?: string }> }) {
+export default async function AdminPage({
+    searchParams,
+}: {
+    searchParams: Promise<{
+        tab?: string;
+        preset?: string;
+        days?: string;
+        month?: string;
+        date?: string;
+        from?: string;
+        to?: string;
+    }>;
+}) {
     if (!(await isAdmin())) redirect("/admin/login");
     const sp = await searchParams;
     const tab: TabId = (TABS.find((t) => t.id === sp.tab)?.id ?? "overview") as TabId;
-    const days = RANGES.includes(Number(sp.days)) ? Number(sp.days) : 30;
-    const href = (t: string, d = days) => `/admin?tab=${t}&days=${d}`;
+    const period = resolveAdminPeriod(sp);
+    const months = listAdminMonths();
+    const todayIst = getTodayIstYmd();
+    const tabHref = (t: string) => `/admin?tab=${t}&${period.queryString}`;
 
     return (
         <main className="adm-wrap">
             <header className="adm-top">
-                <Link href="/" className="adm-logo">🎂 BirthdayWisher<b>.fun</b> <span>Admin</span></Link>
-                <div className="adm-range" role="group" aria-label="Date range">
-                    {RANGES.map((d) => <Link key={d} href={href(tab, d)} className={d === days ? "on" : ""}>{d} days</Link>)}
-                </div>
+                <Link href="/" className="adm-logo">
+                    🎂 BirthdayWisher<b>.fun</b> <span>Admin</span>
+                </Link>
+                <span className="adm-period-pill" title={`${period.startDay} → ${period.endDay} (IST)`}>
+                    📅 {period.label}
+                </span>
+                <AdminPeriodBar
+                    tab={tab}
+                    mode={period.mode}
+                    daysParam={period.daysParam}
+                    monthParam={period.monthParam}
+                    startDay={period.startDay}
+                    endDay={period.endDay}
+                    todayIst={todayIst}
+                    label={period.label}
+                    months={months}
+                />
+                <RevokeAllButton />
                 <LogoutButton />
             </header>
             <nav className="adm-tabs" aria-label="Sections">
-                {TABS.map((t) => <Link key={t.id} href={href(t.id)} className={t.id === tab ? "on" : ""}>{t.t}</Link>)}
+                {TABS.map((t) => (
+                    <Link key={t.id} href={tabHref(t.id)} className={t.id === tab ? "on" : ""}>
+                        {t.t}
+                    </Link>
+                ))}
             </nav>
             <div className="adm-body">
-                <Suspense key={`${tab}-${days}`} fallback={<AdminSkeleton />}>
-                    {tab === "overview" && <OverviewTab days={days} />}
-                    {tab === "ai" && <CuppyAiTab days={days} />}
-                    {tab === "giveaway" && <GiveawayTab days={days} />}
-                    {tab === "funnel" && <FunnelTab days={days} />}
-                    {tab === "wizard" && <WizardTab days={days} />}
-                    {tab === "recipients" && <RecipientsTab days={days} />}
-                    {tab === "traffic" && <TrafficTab days={days} />}
-                    {tab === "devices" && <DevicesTab days={days} />}
-                    {tab === "errors" && <ErrorsTab days={days} />}
+                <Suspense key={`${tab}-${period.queryString}`} fallback={<AdminSkeleton />}>
+                    {tab === "overview" && <OverviewTab period={period} />}
+                    {tab === "behavior" && <BehaviorTab period={period} />}
+                    {tab === "ai" && <CuppyAiTab period={period} />}
+                    {tab === "giveaway" && <GiveawayTab period={period} />}
+                    {tab === "funnel" && <FunnelTab period={period} />}
+                    {tab === "wizard" && <WizardTab period={period} />}
+                    {tab === "recipients" && <RecipientsTab period={period} />}
+                    {tab === "traffic" && <TrafficTab period={period} />}
+                    {tab === "devices" && <DevicesTab period={period} />}
+                    {tab === "errors" && <ErrorsTab period={period} />}
                     {tab === "reviews" && <ReviewsTab />}
                     {tab === "wishes" && <WishesTab />}
                 </Suspense>
@@ -94,13 +162,22 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
     );
 }
 
-/* ---------------- 1. Overview + 10. Suggestions ---------------- */
-async function OverviewTab({ days }: { days: number }) {
-    await backfillLedger().catch((e) => console.error("[admin] backfill", e));
-    const [overview, reviews, ops, vault] = await Promise.all([
-        getOverview(days), getReviews(), getWishOps(false), getVaultAdminStats(days),
+/* ---------------- 1. Overview + Live Pulse + Founder Gauges ---------------- */
+async function OverviewTab({ period }: { period: AdminPeriod }) {
+    void backfillLedger().catch((e) => console.error("[admin] backfill", e));
+    const [overview, reviews, ops, vault, pulse, viral, dev] = await Promise.all([
+        getOverview(period),
+        getReviews(),
+        getWishOps(true),
+        getVaultAdminStats(period),
+        getLivePulseAndHealth(),
+        getViralStats(period),
+        getDevices(period),
     ]);
     const o = overview;
+    const neonRatio = pulse.neonQuota.usedMb / Math.max(1, pulse.neonQuota.limitMb);
+    const cloudRatio = (ops.usage?.creditsUsedPct || 0) / 100;
+
     return (
         <>
             {getLastAdminDbError() && (
@@ -114,14 +191,256 @@ async function OverviewTab({ days }: { days: number }) {
                     </p>
                 </Card>
             )}
-            <div className="adm-kpis">
-                <Kpi label="Wishes created" value={o.created} prev={o.createdPrev} hint={`vs previous ${days} days`} />
-                <Kpi label="Opened by recipient" value={pct(o.openRate)} hint={`${o.opened} of ${o.created}`} />
-                <Kpi label="Visitors" value={o.visitors} prev={o.visitorsPrev} hint={`${fmt(o.pageviews)} page views`} />
-                <Kpi label="Visitor → wish" value={o.visitors ? pct(o.created / o.visitors) : "—"} hint="conversion" />
-                <Kpi label="Avg views per wish" value={o.avgViews ? o.avgViews.toFixed(1) : "—"} />
-                <Kpi label="Time until opened" value={o.medianOpenSecs ? secs(o.medianOpenSecs) : "—"} hint="median" />
+
+            {/* 🏆 All-Time Milestone Ledger (Pinned at Top) */}
+            <Card title="🏆 All-Time Milestone Ledger" sub={o.trackingSince ? `Wish stats tracked since ${when(o.trackingSince)}` : undefined} wide>
+                <div className="adm-kpis adm-kpis-4">
+                    <Kpi label="All-time wishes created" value={o.allTimeCreated} />
+                    <Kpi label="All-time wishes opened" value={o.allTimeOpened} hint={o.allTimeCreated ? `${pct(o.allTimeOpened / o.allTimeCreated)} open rate` : undefined} />
+                    <Kpi label="Active wishes right now" value={ops.active} />
+                    <Kpi label="Site review score" value={reviews.total ? `${reviews.avg.toFixed(1)} / 5` : "—"} hint={`${fmt(reviews.total)} reviews`} />
+                </div>
+            </Card>
+
+            {/* 🟢 Live Site Pulse Banner (Zero background polling — computed only on Admin load) */}
+            <div className="adm-card adm-pulse-card">
+                <div className="adm-pulse-head">
+                    <div className="adm-pulse-title">
+                        <span className="adm-live-dot" aria-hidden="true" />
+                        <b>Live Site Pulse</b>
+                        <small>Snapshot on page load · ₹0 background DB load</small>
+                    </div>
+                    <div className="adm-pulse-stats">
+                        <span>
+                            <b>{fmt(pulse.active15m)}</b> active (15m)
+                        </span>
+                        <span>
+                            <b>{fmt(pulse.inWizard15m)}</b> in Wizard now
+                        </span>
+                        <span>
+                            <b>{fmt(pulse.created1h)}</b> created (1h)
+                        </span>
+                        <span>
+                            <b>{fmt(pulse.opened1h)}</b> opened (1h)
+                        </span>
+                        <Link href={`/admin?tab=behavior&${period.queryString}`} className="adm-btn sm ghost">
+                            🧭 Open Behavior Replay →
+                        </Link>
+                    </div>
+                </div>
+                {pulse.feed.length > 0 && (
+                    <div className="adm-feed-strip" aria-label="Recent anonymous site activity">
+                        {pulse.feed.slice(0, 6).map((f, idx) => (
+                            <span key={idx} className="adm-feed-chip">
+                                {f.icon} {f.text} <small>· {f.country}</small>
+                            </span>
+                        ))}
+                    </div>
+                )}
             </div>
+
+            {/* Top 6 KPIs with Mini Trend Sparklines */}
+            <div className="adm-kpis">
+                <Kpi
+                    label="Wishes created"
+                    value={o.created}
+                    prev={o.createdPrev}
+                    hint={period.prevHint}
+                    sparkline={o.series.map((s) => s.created)}
+                    sparkColor="#FF5C8A"
+                />
+                <Kpi
+                    label="Opened by recipient"
+                    value={pct(o.openRate)}
+                    hint={`${fmt(o.opened)} of ${fmt(o.created)}`}
+                    sparkline={o.series.map((s) => s.opened)}
+                    sparkColor="#2ED8B6"
+                />
+                <Kpi
+                    label="Visitors"
+                    value={o.visitors}
+                    prev={o.visitorsPrev}
+                    hint={`${fmt(o.pageviews)} page views`}
+                    sparkline={o.series.map((s) => s.visitors)}
+                    sparkColor="#7C5CFF"
+                />
+                <Kpi
+                    label="Visitor → wish"
+                    value={o.visitors ? pct(o.created / o.visitors) : "—"}
+                    hint="creator conversion"
+                    sparkline={o.series.map((s) => (s.visitors > 0 ? Math.round((s.created / s.visitors) * 100) : 0))}
+                    sparkColor="#FF9F43"
+                />
+                <Kpi
+                    label="Viral per 100 opened"
+                    value={viral.wishesOpened || viral.openSessions ? viral.per100Opened.toFixed(1) : "0.0"}
+                    hint={`${fmt(viral.viralCreators)} wishes from ?ref=wish`}
+                    sparkColor="#22C55E"
+                />
+                <Kpi label="Time until opened" value={o.medianOpenSecs ? secs(o.medianOpenSecs) : "—"} hint="median speed" />
+            </div>
+
+            {/* Interactive Hover & Series-Toggle Trend Chart */}
+            <Card title={period.isSingleDay ? `📈 Hourly Trend (${period.label} · IST)` : `📈 Daily Trend (${period.label})`} wide>
+                <InteractiveLineChart
+                    labels={o.series.map((s) => s.day)}
+                    series={[
+                        { name: "Visitors", color: "#7C5CFF", values: o.series.map((s) => s.visitors) },
+                        { name: "Wishes created", color: "#FF5C8A", values: o.series.map((s) => s.created) },
+                        { name: "Wishes opened", color: "#2ED8B6", values: o.series.map((s) => s.opened) },
+                    ]}
+                />
+            </Card>
+
+            {/* 4 Visual Founder Health & Free-Tier Quota Gauges */}
+            <Card
+                title="💾 Free-Tier Quota & Growth Health Gauges"
+                sub="Instant visual check on Neon Postgres storage, Cloudinary media quota, Memory Vault spots, and Viral K-Factor."
+                wide
+            >
+                <div className="adm-gauge-grid">
+                    <GaugeMeter
+                        title="Neon Postgres Storage"
+                        valueLabel={`${pulse.neonQuota.usedMb.toFixed(1)} MB`}
+                        subLabel={`of 1,024 MB Free Tier (${pct(neonRatio)}) · ~${fmt(pulse.neonQuota.estEvents)} events`}
+                        ratio={neonRatio}
+                        tone="quota"
+                    />
+                    <GaugeMeter
+                        title="Cloudinary Credits"
+                        valueLabel={ops.usage ? `${ops.usage.creditsUsedPct.toFixed(1)}%` : "—"}
+                        subLabel={
+                            ops.usage
+                                ? `${fmt(ops.usage.storageMb)} MB stored · ${fmt(ops.usage.bandwidthMb)} MB bandwidth`
+                                : "Check Cloudinary API keys"
+                        }
+                        ratio={cloudRatio}
+                        tone="quota"
+                    />
+                    <GaugeMeter
+                        title="Memory Vault Spots"
+                        valueLabel={`${vault.claimed} / ${vault.totalSpots}`}
+                        subLabel={`${vault.spotsLeft} free launch spots left · ${fmt(vault.cardViews)} card views`}
+                        ratio={vault.claimed / Math.max(1, vault.totalSpots)}
+                        tone="growth"
+                    />
+                    <GaugeMeter
+                        title="Viral Loop K-Factor"
+                        valueLabel={`${viral.per100Opened.toFixed(1)}%`}
+                        subLabel={`${fmt(viral.makeOwnClicks)} Make-Own clicks → ${fmt(viral.viralCreators)} new wishes`}
+                        ratio={Math.min(1, viral.kFactor * 4)}
+                        tone="growth"
+                    />
+                </div>
+            </Card>
+
+            {/* Visual Donut Rings Row */}
+            <div className="adm-grid">
+                <Card title="🎂 Wish Occasion Split" sub={`Breakdown across ${period.label}`}>
+                    <DonutChart items={o.types} centerLabel="Wishes" />
+                </Card>
+                <Card title="📱 Visitor Device Split" sub={`Devices across ${period.label}`}>
+                    <DonutChart items={dev.device} centerLabel="Visitors" />
+                </Card>
+            </div>
+
+            {/* Viral Loop & Top Viral Wishes + Security Audit Log */}
+            <div className="adm-grid">
+                <Card
+                    title="🔁 Viral Loop & Top Shared Wishes"
+                    sub="How recipients turn into new wish creators after opening a surprise."
+                >
+                    <ul className="adm-facts">
+                        <li>
+                            <span>Wishes opened ({period.label})</span>
+                            <b>{fmt(Math.max(viral.wishesOpened, viral.openSessions))}</b>
+                        </li>
+                        <li>
+                            <span>Reached Grand Finale</span>
+                            <b>{fmt(viral.finaleSessions)}</b>
+                        </li>
+                        <li>
+                            <span>Clicked &quot;Make Your Own&quot;</span>
+                            <b>{fmt(viral.makeOwnClicks)}</b>
+                        </li>
+                        <li>
+                            <span>Visitors from wishes → Created own</span>
+                            <b>
+                                {fmt(viral.viralVisitors)} → {fmt(viral.viralCreators)}
+                            </b>
+                        </li>
+                    </ul>
+                    {viral.topWishes.length > 0 && (
+                        <Table
+                            head={["Wish ID", "Style", "Views", "Make-Own", "Preview"]}
+                            rows={viral.topWishes.slice(0, 5).map((w) => [
+                                <code key="id">{w.wishId}</code>,
+                                w.style,
+                                fmt(w.views),
+                                fmt(w.makeOwn),
+                                w.stillActive ? (
+                                    <a
+                                        key="p"
+                                        href={`/wish/${w.wishId}`}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="adm-btn sm ghost"
+                                    >
+                                        View
+                                    </a>
+                                ) : (
+                                    <small key="e">Expired</small>
+                                ),
+                            ])}
+                        />
+                    )}
+                </Card>
+
+                <Card
+                    title="🛡️ Admin 2FA Security Audit Log"
+                    sub="Owner Gmail lock (akalloverservices@gmail.com) + 6-digit OTP + device-bound session."
+                >
+                    <ul className="adm-facts">
+                        <li>
+                            <span>Active Session Epoch</span>
+                            <b>
+                                #{pulse.security.epoch}
+                                {pulse.security.revokedAt ? ` (last revoke: ${when(pulse.security.revokedAt)})` : ""}
+                            </b>
+                        </li>
+                        <li>
+                            <span>Recent 2FA Logins · Blocked Tries</span>
+                            <b>
+                                {fmt(pulse.security.loginsCount)} verified ·{" "}
+                                <span className={pulse.security.blockedCount > 0 ? "warn" : ""}>
+                                    {fmt(pulse.security.blockedCount)} blocked
+                                </span>
+                            </b>
+                        </li>
+                    </ul>
+                    <Table
+                        head={["When", "Event", "Device · Country"]}
+                        rows={pulse.security.recent.map((ev, idx) => [
+                            when(ev.at),
+                            <span
+                                key={idx}
+                                className={`adm-tag ${
+                                    ev.type === "login_ok"
+                                        ? "good"
+                                        : ev.type === "blocked_attempt"
+                                          ? "bad"
+                                          : "warn"
+                                }`}
+                            >
+                                {ev.detail}
+                            </span>,
+                            `${ev.device} · ${ev.country}`,
+                        ])}
+                        empty="Security log starts recording on your next 2FA sign-in or blocked attempt."
+                    />
+                </Card>
+            </div>
+
             <Card
                 title={`💰 Memory Vault Willingness-to-Pay Test — ${vault.claimed} / ${vault.totalSpots} Paid-Intent Clicks (${vault.spotsLeft} Free Gifts Left)`}
                 sub="Users see ONLY real prices (₹9 / ₹19 in India · $1.99 / $3.99 Global · £1.49 / £2.99 UK) — FREE surprise appears only AFTER they click to buy!"
@@ -142,7 +461,7 @@ async function OverviewTab({ days }: { days: number }) {
                 <div className="adm-grid">
                     <ul className="adm-facts">
                         <li><span>Free launch spots left</span><b>{vault.spotsLeft} / {vault.totalSpots}</b></li>
-                        <li><span>Card views ({days}d) → Claims</span><b>{vault.cardViews} views → {vault.claimed} ({vault.cardViews ? pct(vault.claimed / vault.cardViews) : "—"})</b></li>
+                        <li><span>Card views ({period.label}) → Claims</span><b>{vault.cardViews} views → {vault.periodClaimed} ({vault.cardViews ? pct(vault.periodClaimed / vault.cardViews) : "—"})</b></li>
                         <li><span>Listed value unlocked</span><b>₹{vault.inrValue.toFixed(0)} · ${vault.usdValue.toFixed(2)} · £{vault.gbpValue.toFixed(2)}</b></li>
                         <li><span>Post-200 paid clicks</span><b>{fmt(vault.post200Clicks)}</b></li>
                     </ul>
@@ -184,38 +503,105 @@ async function OverviewTab({ days }: { days: number }) {
                     </div>
                 )}
             </Card>
+
             <Suspense fallback={<Card title="💡 Suggestions" sub="Analysing funnel, wizard, speed & SEO…" wide><p className="adm-empty">Loading recommendations…</p></Card>}>
-                <InsightsCard days={days} overview={overview} reviews={reviews} />
+                <InsightsCard period={period} overview={overview} reviews={reviews} devices={dev} ops={ops} />
             </Suspense>
-            <Card title="Daily trend" wide>
-                <LineChart labels={o.series.map((s) => s.day)} series={[
-                    { name: "Visitors", color: "#7C5CFF", values: o.series.map((s) => s.visitors) },
-                    { name: "Wishes created", color: "#FF5C8A", values: o.series.map((s) => s.created) },
-                    { name: "Wishes opened", color: "#2ED8B6", values: o.series.map((s) => s.opened) },
-                ]} />
-            </Card>
-            <div className="adm-grid">
-                <Card title="Birthday vs anniversary"><Bars items={o.types} /></Card>
-                <Card title="All time" sub={o.trackingSince ? `Wish stats since ${when(o.trackingSince)}` : undefined}>
-                    <ul className="adm-facts">
-                        <li><span>Wishes created</span><b>{fmt(o.allTimeCreated)}</b></li>
-                        <li><span>Wishes opened</span><b>{fmt(o.allTimeOpened)}</b></li>
-                        <li><span>Active right now</span><b>{fmt(ops.active)}</b></li>
-                        <li><span>Average rating</span><b>{reviews.total ? `${reviews.avg.toFixed(1)} / 5 (${reviews.total})` : "—"}</b></li>
-                    </ul>
-                </Card>
-            </div>
         </>
     );
 }
 
-async function InsightsCard({ days, overview, reviews }: {
-    days: number;
+/* ---------------- 1B. Behavior & Live Visual Explorer ---------------- */
+async function BehaviorTab({ period }: { period: AdminPeriod }) {
+    const [beh, pulse] = await Promise.all([
+        getBehaviorExplorer(period),
+        getLivePulseAndHealth(),
+    ]);
+
+    return (
+        <>
+            {getLastAdminDbError() && (
+                <Card
+                    title="⚠️ Database Connection / Quota Paused (Your Data Is 100% Safe)"
+                    sub="Neon returned a quota or connection error, so metrics temporarily display 0 until Neon compute resumes."
+                    wide
+                >
+                    <p style={{ margin: 0, fontSize: 13.5, lineHeight: 1.5, color: "#fca5a5", fontWeight: 700 }}>
+                        {getLastAdminDbError()}
+                    </p>
+                </Card>
+            )}
+
+            <div className="adm-kpis">
+                <Kpi label="Active now (15m)" value={pulse.active15m} hint={`${fmt(pulse.active1h)} in last 1h`} />
+                <Kpi label="In Wizard now (15m)" value={pulse.inWizard15m} hint="building a wish" />
+                <Kpi label="Opened Wizard" value={beh.journey.stages.openedWizard} hint={`in ${period.label}`} />
+                <Kpi
+                    label="Abandoned Wizard"
+                    value={beh.journey.stages.abandonedWizard}
+                    hint={
+                        beh.journey.stages.openedWizard
+                            ? `${pct(beh.journey.stages.abandonedWizard / beh.journey.stages.openedWizard)} left early`
+                            : "none"
+                    }
+                    invert
+                />
+                <Kpi label="Created a Wish" value={beh.journey.stages.createdWish} hint="finished wizard" />
+                <Kpi label="Shared on WA / Copy" value={beh.journey.stages.sharedWish} hint="sent link" />
+            </div>
+
+            <Card
+                title={`🧭 Visual User Journey Flow (${period.label})`}
+                sub="Follow how visitors arrive, which surface they land on first, and how far they progress through the Wizard."
+                wide
+            >
+                <JourneyFlow
+                    sources={beh.journey.sources}
+                    surfaces={beh.journey.surfaces}
+                    stages={beh.journey.stages}
+                />
+            </Card>
+
+            <Card
+                title={`👣 Session Story Explorer — Step-by-Step Visitor Replay (${period.label})`}
+                sub="Click any anonymous visitor session on the left (especially ⚠️ Abandoned Wizard) to see every page, button, step, and exact second where they stopped — zero cookies or personal text stored."
+                wide
+            >
+                <SessionStoryExplorer sessions={beh.sessions} />
+            </Card>
+
+            <Card
+                title={`🔥 24×7 Peak-Hour Activity Heatmap (${period.label} · IST)`}
+                sub="Switch between Wishes Created, Wishes Opened, and Visitors to spot your exact peak days and midnight birthday rush."
+                wide
+            >
+                <HeatmapExplorer
+                    visitors={beh.heatmap.visitors}
+                    created={beh.heatmap.created}
+                    opened={beh.heatmap.opened}
+                />
+            </Card>
+
+            <Card
+                title={`🎞️ Recipient Slide Attention & Drop-Off Waterfall (${period.label})`}
+                sub="How long recipients stay on each surprise block and which slides cause people to close the wish early."
+                wide
+            >
+                <AttentionWaterfall items={beh.waterfall} label={blockName} />
+            </Card>
+        </>
+    );
+}
+
+async function InsightsCard({ period, overview, reviews, devices, ops }: {
+    period: AdminPeriod;
     overview: Awaited<ReturnType<typeof getOverview>>;
     reviews: Awaited<ReturnType<typeof getReviews>>;
+    devices: Awaited<ReturnType<typeof getDevices>>;
+    ops: Awaited<ReturnType<typeof getWishOps>>;
 }) {
-    const [funnel, wizard, recipient, traffic, devices, errors, ops] = await Promise.all([
-        getFunnel(days), getWizard(days), getRecipient(days), getTraffic(days), getDevices(days), getErrors(days), getWishOps(true),
+    const [funnel, wizard, recipient, traffic, errors] = await Promise.all([
+        getFunnel(period), getWizard(period), getRecipient(period), getTraffic(period), getErrors(period),
     ]);
     const insights = buildInsights({ overview, funnel, wizard, recipient, traffic, devices, errors, reviews, ops });
     return (
@@ -237,8 +623,8 @@ async function InsightsCard({ days, overview, reviews }: {
 }
 
 /* ---------------- 2. Funnel ---------------- */
-async function FunnelTab({ days }: { days: number }) {
-    const f = await getFunnel(days);
+async function FunnelTab({ period }: { period: AdminPeriod }) {
+    const f = await getFunnel(period);
     const r = f.recipient;
     return (
         <>
@@ -266,8 +652,8 @@ async function FunnelTab({ days }: { days: number }) {
 }
 
 /* ---------------- 3. Wizard ---------------- */
-async function WizardTab({ days }: { days: number }) {
-    const w = await getWizard(days);
+async function WizardTab({ period }: { period: AdminPeriod }) {
+    const w = await getWizard(period);
     const first = w.steps[0]?.n || 0;
     return (
         <>
@@ -309,10 +695,20 @@ async function WizardTab({ days }: { days: number }) {
 }
 
 /* ---------------- 4. Recipients ---------------- */
-async function RecipientsTab({ days }: { days: number }) {
-    const r = await getRecipient(days);
+async function RecipientsTab({ period }: { period: AdminPeriod }) {
+    const r = await getRecipient(period);
+    const exitMap = new Map(r.exits.map((e) => [e.key, e.n]));
+    const wf = r.slides.slice(0, 14).map((s) => ({
+        key: s.key,
+        views: s.n,
+        medSecs: Number((s.medMs / 1000).toFixed(1)),
+        exits: exitMap.get(s.key) || 0,
+    }));
     return (
         <div className="adm-grid">
+            <Card title="🎞️ Recipient Slide Attention & Drop-Off Waterfall" sub="Visual dwell time + exit drop-off across Wizard 2.0 surprise slides." wide>
+                <AttentionWaterfall items={wf} label={blockName} />
+            </Card>
             <Card title="Slides: views & time spent" sub="Median seconds on each slide (Wizard 2.0 wishes)." wide>
                 <Table head={["Slide", "Views", "Median time"]} rows={r.slides.map((s) => [blockName(s.key), fmt(s.n), ms(s.medMs)])} empty="No wish openings tracked yet" />
             </Card>
@@ -332,16 +728,61 @@ async function RecipientsTab({ days }: { days: number }) {
 }
 
 /* ---------------- 5. Traffic & SEO ---------------- */
-async function TrafficTab({ days }: { days: number }) {
-    const t = await getTraffic(days);
+async function TrafficTab({ period }: { period: AdminPeriod }) {
+    const t = await getTraffic(period);
+    const aiTotal = t.aiReferrers.reduce((s, x) => s + x.n, 0);
     return (
         <div className="adm-grid">
-            <Card title="Traffic sources" sub="Unique sessions by where they came from."><Bars items={t.sources} /></Card>
+            <Card title="Traffic sources (Visual Mix)" sub="Unique sessions by channel.">
+                <DonutChart items={t.sources} centerLabel="Sessions" />
+            </Card>
+            <Card title="🤖 AI Search Referrals" sub="Visitors arriving directly from ChatGPT, Perplexity, Gemini, Claude, or Copilot.">
+                <ul className="adm-facts">
+                    <li>
+                        <span>Total AI-referred sessions ({period.label})</span>
+                        <b>{fmt(aiTotal)}</b>
+                    </li>
+                </ul>
+                <Bars items={t.aiReferrers} empty="No AI assistant clicks recorded in this period yet — click Ping AI & IndexNow below to keep crawlers fresh." />
+            </Card>
+
+            {/* 🎯 SEO Conversion Action Matrix */}
+            <Card
+                title="🟢 Best Converting Entry Pages"
+                sub="Pages whose visitors actually go on to create a wish — double down on SEO/internal links to these."
+            >
+                <Table
+                    head={["Entry Page", "Sessions", "Wishes", "Conv %"]}
+                    rows={t.seoMatrix.topConverters.map((l) => [
+                        l.key,
+                        fmt(l.n),
+                        fmt(l.conv),
+                        <span key="c" className="adm-tag good">{pct(l.rate)}</span>,
+                    ])}
+                    empty="Waiting for converting sessions in this period"
+                />
+            </Card>
+            <Card
+                title="🟠 High Traffic, Low/Zero Wish Pages (Improve CTA)"
+                sub="Pages getting visitors (3+ sessions) but <2.5% wish creation — make the Create button more prominent here."
+            >
+                <Table
+                    head={["Entry Page", "Sessions", "Wishes", "Conv %"]}
+                    rows={t.seoMatrix.needsCtaFix.map((l) => [
+                        l.key,
+                        fmt(l.n),
+                        fmt(l.conv),
+                        <span key="c" className="adm-tag warn">{pct(l.rate)}</span>,
+                    ])}
+                    empty="Every high-traffic landing page is converting above 2.5% 🎉"
+                />
+            </Card>
+
             <Card title="Top pages"><Table head={["Page", "Views", "Visitors"]} rows={t.pages.map((p) => [p.key, fmt(p.n), fmt(p.u)])} /></Card>
+            <Card title="Create-button clicks" sub="Page → button text."><Bars items={t.ctas} limit={15} /></Card>
             <Card title="Landing pages → wishes" sub="First page of a session and how many of those sessions created a wish." wide>
                 <Table head={["Landing page", "Sessions", "Created a wish", "Conversion"]} rows={t.landing.map((l) => [l.key, fmt(l.n), fmt(l.conv), l.n ? pct(l.conv / l.n) : "—"])} />
             </Card>
-            <Card title="Create-button clicks" sub="Page → button text."><Bars items={t.ctas} limit={15} /></Card>
             <Card title="Game pages">
                 <Table head={["Game", "Demo plays", "Links made"]} rows={t.games.map((g) => [blockName(g.key), fmt(g.plays), fmt(g.makes)])} empty="No game page activity yet" />
             </Card>
@@ -368,8 +809,8 @@ async function TrafficTab({ days }: { days: number }) {
 }
 
 /* ---------------- 6. Devices & speed ---------------- */
-async function DevicesTab({ days }: { days: number }) {
-    const d = await getDevices(days);
+async function DevicesTab({ period }: { period: AdminPeriod }) {
+    const d = await getDevices(period);
     const metrics = ["LCP", "INP", "CLS", "FCP", "TTFB"];
     const devices = ["mobile", "desktop", "tablet"];
     const cell = (m: string, dev: string) => {
@@ -384,17 +825,17 @@ async function DevicesTab({ days }: { days: number }) {
             <Card title="Core Web Vitals (p75)" sub="Real visitors. Green = good for Google (LCP ≤ 2.5 s, INP ≤ 200 ms, CLS ≤ 0.1)." wide>
                 <Table head={["Metric", ...devices]} rows={metrics.map((m) => [m, ...devices.map((dev) => cell(m, dev))])} />
             </Card>
+            <Card title="Devices"><DonutChart items={d.device} centerLabel="Visitors" /></Card>
+            <Card title="Browsers"><DonutChart items={d.browser} centerLabel="Browsers" /></Card>
             <Card title="Slowest pages (LCP p75)"><Table head={["Page", "LCP p75", "Samples"]} rows={d.slowPages.map((p) => [p.key, <span key="v" className={p.p75 > 4000 ? "bad" : p.p75 > 2500 ? "warn" : ""}>{ms(p.p75)}</span>, fmt(p.n)])} empty="Needs at least 3 samples per page" /></Card>
-            <Card title="Devices"><Bars items={d.device} /></Card>
-            <Card title="Browsers"><Bars items={d.browser} /></Card>
             <Card title="Countries"><Bars items={d.country} /></Card>
         </div>
     );
 }
 
 /* ---------------- 7. Errors ---------------- */
-async function ErrorsTab({ days }: { days: number }) {
-    const e = await getErrors(days);
+async function ErrorsTab({ period }: { period: AdminPeriod }) {
+    const e = await getErrors(period);
     return (
         <>
             <Card title="JavaScript errors in visitors' browsers" sub="Grouped by message. Fix the ones that hit the most visitors." wide>
@@ -569,8 +1010,8 @@ const TASK_LABEL: Record<string, string> = {
     chat: "🧁 Top Mascot Ask AI",
 };
 
-async function CuppyAiTab({ days }: { days: number }) {
-    const c = await getCuppyAdminStats(days);
+async function CuppyAiTab({ period }: { period: AdminPeriod }) {
+    const c = await getCuppyAdminStats(period);
     const k = c.kpis;
     const tq = c.todayQuota;
     const quotaPct = Math.min(100, (tq.totalToday / tq.combinedDailyLimit) * 100);
@@ -596,7 +1037,7 @@ async function CuppyAiTab({ days }: { days: number }) {
 
             {/* 1. Top 6 Main KPIs */}
             <div className="adm-kpis">
-                <Kpi label="Total AI generations" value={k.gens} prev={k.gensPrev} hint={`vs previous ${days}d`} />
+                <Kpi label="Total AI generations" value={k.gens} prev={k.gensPrev} hint={period.prevHint} />
                 <Kpi label="Suggestions applied" value={k.gens ? pct(k.pickRate) : "—"} hint={`${fmt(k.picks)} picked into wishes`} />
                 <Kpi label="1-Line Auto-Builds" value={k.autobuilds} hint="⚡ ~10s full surprises" />
                 <Kpi label="Conversion (AI vs No AI)" value={liftTxt} hint={`${fmt(c.conversion.aiCreated)}/${fmt(c.conversion.aiSessions)} AI sessions`} />
@@ -629,8 +1070,8 @@ async function CuppyAiTab({ days }: { days: number }) {
                 <ul className="adm-facts" style={{ marginBottom: 0 }}>
                     <li><span>Google Gemini calls today (IST)</span><b>{fmt(tq.geminiToday)}</b></li>
                     <li><span>Groq Open-Source calls today (IST)</span><b>{fmt(tq.groqToday)}</b></li>
-                    <li><span>Engine 1 → Engine 2 auto-failover saves</span><b>{fmt(tq.failoversToday)} today · {fmt(k.failovers)} ({days}d)</b></li>
-                    <li><span>429 burst blocks ({days}d)</span><b>{fmt(k.rateLimited)}</b></li>
+                    <li><span>Engine 1 → Engine 2 auto-failover saves</span><b>{fmt(tq.failoversToday)} today · {fmt(k.failovers)} ({period.label})</b></li>
+                    <li><span>429 burst blocks ({period.label})</span><b>{fmt(k.rateLimited)}</b></li>
                 </ul>
             </Card>
 
@@ -662,9 +1103,9 @@ async function CuppyAiTab({ days }: { days: number }) {
                 </Card>
             </div>
 
-            {/* 3. Daily Trend Graph */}
-            <Card title="📈 Daily Cuppy AI Trend" wide>
-                <LineChart
+            {/* 3. Daily / Hourly Trend Graph */}
+            <Card title={period.isSingleDay ? `📈 Hourly Cuppy AI Trend (${period.label} · IST)` : `📈 Daily Cuppy AI Trend (${period.label})`} wide>
+                <InteractiveLineChart
                     labels={c.series.map((s) => s.day)}
                     series={[
                         { name: "AI Generations", color: "#7C5CFF", values: c.series.map((s) => s.gens) },
@@ -799,8 +1240,8 @@ async function CuppyAiTab({ days }: { days: number }) {
 }
 
 /* ---------------- 11. BirthdayWisher ReelFest Command Center ---------------- */
-async function GiveawayTab({ days = 30 }: { days?: number }) {
-    const g = await getAdminGiveawayDashboard(days);
+async function GiveawayTab({ period }: { period: AdminPeriod }) {
+    const g = await getAdminGiveawayDashboard(period);
     const t = g.traffic;
     return (
         <>
@@ -843,7 +1284,7 @@ async function GiveawayTab({ days = 30 }: { days?: number }) {
                 sub="Tracks how many visitors are landing on /giveaway, seeing the regional entry popup, and clicking through to ReelFest."
                 wide
             >
-                <LineChart
+                <InteractiveLineChart
                     labels={t.daily.map((d) => d.day)}
                     series={[
                         { name: "/giveaway Visitors", color: "#FF5C8A", values: t.daily.map((d) => d.visitors) },
