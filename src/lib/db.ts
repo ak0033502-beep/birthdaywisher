@@ -799,22 +799,38 @@ export async function getVaultStatus(wishId?: string): Promise<VaultStatusResult
     await ensureDb();
     const validWishId = wishId && /^[a-f0-9]{6,10}$/.test(wishId) ? wishId : null;
 
-    const [countRes, wishRes] = await Promise.all([
-        sql`SELECT COUNT(*)::int AS c FROM vault_claims WHERE is_free_spot = TRUE`,
-        validWishId
-            ? sql`
-                SELECT vc.plan, vc.keep_until, vc.spot_number, w.keep_until AS w_keep, w.vault_plan AS w_plan
-                FROM wishes w
-                LEFT JOIN vault_claims vc ON vc.wish_id = w.id
-                WHERE w.id = ${validWishId}
-                LIMIT 1
-              `
-            : Promise.resolve({ rows: [] as Record<string, unknown>[] }),
-    ]);
+    if (!validWishId) {
+        const countRes = await sql`SELECT COUNT(*)::int AS c FROM vault_claims WHERE is_free_spot = TRUE`;
+        const claimedSpots = Math.min(VAULT_FREE_LIMIT, Number(countRes.rows[0]?.c ?? 0));
+        return {
+            totalSpots: VAULT_FREE_LIMIT,
+            claimedSpots,
+            spotsLeft: Math.max(0, VAULT_FREE_LIMIT - claimedSpots),
+            wishSaved: false,
+            savedPlan: null,
+            keepUntil: null,
+            spotNumber: null,
+        };
+    }
 
-    const claimedSpots = Math.min(VAULT_FREE_LIMIT, Number(countRes.rows[0]?.c ?? 0));
+    // Single DB round-trip combining global spot count + wish save status
+    const { rows } = await sql`
+        SELECT
+            (SELECT COUNT(*)::int FROM vault_claims WHERE is_free_spot = TRUE) AS total_claimed,
+            vc.plan,
+            vc.keep_until,
+            vc.spot_number,
+            w.keep_until AS w_keep,
+            w.vault_plan AS w_plan
+        FROM (SELECT 1) AS dummy
+        LEFT JOIN wishes w ON w.id = ${validWishId}
+        LEFT JOIN vault_claims vc ON vc.wish_id = ${validWishId}
+        LIMIT 1
+    `;
+
+    const row = rows[0];
+    const claimedSpots = Math.min(VAULT_FREE_LIMIT, Number(row?.total_claimed ?? 0));
     const spotsLeft = Math.max(0, VAULT_FREE_LIMIT - claimedSpots);
-    const row = wishRes.rows[0];
     const keepRaw = row?.keep_until || row?.w_keep || null;
     const planRaw = (row?.plan || row?.w_plan || null) as VaultPlanId | null;
     const spotNumber = row?.spot_number ? Number(row.spot_number) : null;

@@ -106,27 +106,10 @@ export function KeepAliveCard({
         }
     }, [wishId, surface, previewOnly, getClientHints]);
 
-    // Initial load + live 12s polling while tab is visible so the 200 counter updates live
+    // Fetch once on mount (and update immediately on claim) so idle open tabs never keep Neon DB awake
     useEffect(() => {
         if (!wishId) return;
         void fetchStatus();
-
-        const id = window.setInterval(() => {
-            if (document.visibilityState === "visible") {
-                void fetchStatus();
-            }
-        }, 12_000);
-
-        const onVis = () => {
-            if (document.visibilityState === "visible") {
-                void fetchStatus();
-            }
-        };
-        document.addEventListener("visibilitychange", onVis);
-        return () => {
-            window.clearInterval(id);
-            document.removeEventListener("visibilitychange", onVis);
-        };
     }, [wishId, fetchStatus]);
 
     const handleClaim = async (plan: VaultPlanId) => {

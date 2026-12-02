@@ -40,7 +40,7 @@
             ]
         },
         {
-            "source": "/api/(.*)",
+            "source": "/api/((?!stats$|reviews$).*)",
             "headers": [
                 {
                     "key": "Cache-Control",

@@ -29,13 +29,13 @@ export function WishCounter({ variant = "full" }: { variant?: "full" | "birthday
     const [loaded, setLoaded] = useState(false);
 
     useEffect(() => {
+        let cancelled = false;
         const fetchStats = async () => {
             try {
                 const res = await fetch("/api/stats");
-                if (res.ok) {
+                if (res.ok && !cancelled) {
                     const data = await res.json();
                     if (!data || !(data.total > 0)) return;
-                    // Counter only ever moves up (never flickers down between polls)
                     setStats((prev) => ({
                         birthday: Math.max(prev.birthday, Number(data.birthday) || 0),
                         anniversary: Math.max(prev.anniversary, Number(data.anniversary) || 0),
@@ -48,10 +48,10 @@ export function WishCounter({ variant = "full" }: { variant?: "full" | "birthday
             }
         };
 
-        fetchStats();
-        // Poll every 30 seconds for live updates
-        const interval = setInterval(fetchStats, 30000);
-        return () => clearInterval(interval);
+        void fetchStats();
+        return () => {
+            cancelled = true;
+        };
     }, []);
 
     if (!loaded) return null;
