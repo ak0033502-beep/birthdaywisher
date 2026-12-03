@@ -342,7 +342,7 @@ export async function backfillLedger(): Promise<number> {
 /* ======================= 1. Overview ======================= */
 export async function getOverview(periodArg: AdminPeriodArg) {
     const p = resolveAdminPeriod(periodArg);
-    const [cur, prev, visitors, prevVisitors, series, allTime, types] = await Promise.all([
+    const [cur, prev, visitors, prevVisitors, series, allTime, types, rewardRows] = await Promise.all([
         safe(
             () => sql`
                 SELECT COUNT(*) n, COUNT(opened_at) opened, COALESCE(AVG(views),0) views,
@@ -462,8 +462,26 @@ export async function getOverview(periodArg: AdminPeriodArg) {
             { rows: [] as Row[] } as never,
             "overview.types",
         ),
+        safe(
+            () => sql`
+                SELECT
+                    COUNT(*) FILTER (WHERE name = 'cuppy_reward_prompt')::int AS prompts,
+                    COUNT(DISTINCT sid) FILTER (WHERE name = 'cuppy_reward_prompt')::int AS prompt_users,
+                    COUNT(*) FILTER (WHERE name = 'cuppy_reward_watch')::int AS taps,
+                    COUNT(DISTINCT sid) FILTER (WHERE name = 'cuppy_reward_watch')::int AS tap_users,
+                    COUNT(*) FILTER (WHERE name = 'cuppy_reward_granted')::int AS watched,
+                    COUNT(DISTINCT sid) FILTER (WHERE name = 'cuppy_reward_granted')::int AS watched_users,
+                    COUNT(*) FILTER (WHERE name = 'cuppy_reward_nofill')::int AS nofill,
+                    COUNT(*) FILTER (WHERE name = 'cuppy_reward_skip')::int AS skips
+                FROM site_events
+                WHERE name IN ('cuppy_reward_prompt','cuppy_reward_watch','cuppy_reward_granted','cuppy_reward_nofill','cuppy_reward_skip')
+                  AND ts >= ${p.startIso}::timestamptz AND ts < ${p.endIso}::timestamptz
+            `,
+            { rows: [] as Row[] } as never,
+            "overview.rewardAds",
+        ),
     ]);
-    const c = cur.rows[0] || {}, pr = prev.rows[0] || {}, v = visitors.rows[0] || {}, pv = prevVisitors.rows[0] || {}, a = allTime.rows[0] || {};
+    const c = cur.rows[0] || {}, pr = prev.rows[0] || {}, v = visitors.rows[0] || {}, pv = prevVisitors.rows[0] || {}, a = allTime.rows[0] || {}, rw = rewardRows.rows[0] || {};
     return {
         period: p,
         created: num(c.n), createdPrev: num(pr.n),
@@ -473,6 +491,16 @@ export async function getOverview(periodArg: AdminPeriodArg) {
         visitors: num(v.v), visitorsPrev: num(pv.v), pageviews: num(v.pv),
         allTimeCreated: num(a.n), allTimeOpened: num(a.opened), trackingSince: a.since ? str(a.since) : "",
         types: counts(types.rows),
+        rewardAds: {
+            prompts: num(rw.prompts),
+            promptUsers: num(rw.prompt_users),
+            taps: num(rw.taps),
+            tapUsers: num(rw.tap_users),
+            watched: num(rw.watched),
+            watchedUsers: num(rw.watched_users),
+            nofill: num(rw.nofill),
+            skips: num(rw.skips),
+        },
         series: series.rows.map((r) => ({
             day: p.isSingleDay ? fmtHourShort(num(r.bucket)) : str(r.day).slice(0, 10),
             created: num(r.created),
@@ -931,8 +959,11 @@ export async function getCuppyAdminStats(periodArg: AdminPeriodArg) {
                     COUNT(*) FILTER (WHERE name IN ('cuppy_ai_gen','cuppy_ai_ask') AND props->>'hasMemory' = 'true')::int AS with_memory,
                     COUNT(*) FILTER (WHERE name IN ('cuppy_ai_gen','cuppy_ai_ask') AND props->>'tone' = 'polish')::int AS polish_uses,
                     COUNT(*) FILTER (WHERE name = 'cuppy_reward_prompt')::int AS reward_prompts,
+                    COUNT(DISTINCT sid) FILTER (WHERE name = 'cuppy_reward_prompt')::int AS reward_prompt_users,
                     COUNT(*) FILTER (WHERE name = 'cuppy_reward_watch')::int AS reward_watches,
+                    COUNT(DISTINCT sid) FILTER (WHERE name = 'cuppy_reward_watch')::int AS reward_watch_users,
                     COUNT(*) FILTER (WHERE name = 'cuppy_reward_granted')::int AS reward_granted,
+                    COUNT(DISTINCT sid) FILTER (WHERE name = 'cuppy_reward_granted')::int AS reward_granted_users,
                     COUNT(*) FILTER (WHERE name = 'cuppy_reward_nofill')::int AS reward_nofill,
                     COUNT(*) FILTER (WHERE name = 'cuppy_reward_skip')::int AS reward_skips,
                     PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY (CASE WHEN (props->>'ms') ~ '^[0-9]+(\.[0-9]+)?$' THEN (props->>'ms')::float END))
@@ -1213,8 +1244,11 @@ export async function getCuppyAdminStats(periodArg: AdminPeriodArg) {
             withMemory: num(k.with_memory),
             polishUses: num(k.polish_uses),
             rewardPrompts: num(k.reward_prompts),
+            rewardPromptUsers: num(k.reward_prompt_users),
             rewardWatches: num(k.reward_watches),
+            rewardWatchUsers: num(k.reward_watch_users),
             rewardGranted: num(k.reward_granted),
+            rewardGrantedUsers: num(k.reward_granted_users),
             rewardNofill: num(k.reward_nofill),
             rewardSkips: num(k.reward_skips),
             p50Ms: num(k.p50_ms),
@@ -1299,6 +1333,10 @@ function humanLiveEvent(name: string, path: string, props: Record<string, unknow
             return { icon: "🪄", text: "Opened Create Wizard" };
         case "cuppy_ai_gen":
             return { icon: "🧁", text: `Used Cuppy AI (${str(props?.task || "message")})` };
+        case "cuppy_reward_watch":
+            return { icon: "🎬", text: "Tapped Watch Short Video Ad" };
+        case "cuppy_reward_granted":
+            return { icon: "✅", text: "Watched Full Video Ad (+5 AI)" };
         case "vault_claim":
             return { icon: "🛡️", text: "Claimed Memory Vault spot" };
         case "giveaway_submit":
@@ -1333,7 +1371,7 @@ export async function getLivePulseAndHealth() {
                 SELECT ts, name, COALESCE(path, '/') AS path, COALESCE(device, 'mobile') AS device,
                        COALESCE(country, 'IN') AS country, COALESCE(src, 'direct') AS src, props
                 FROM site_events
-                WHERE name IN ('page_view','cta_click','wizard_open','wizard_create_ok','share_whatsapp','share_copy','wish_open','wish_finale','wish_make_own','cuppy_ai_gen','vault_claim','giveaway_submit')
+                WHERE name IN ('page_view','cta_click','wizard_open','wizard_create_ok','share_whatsapp','share_copy','wish_open','wish_finale','wish_make_own','cuppy_ai_gen','cuppy_reward_watch','cuppy_reward_granted','vault_claim','giveaway_submit')
                 ORDER BY ts DESC
                 LIMIT 10
             `,
@@ -1532,6 +1570,16 @@ function describeStoryEvent(
             return { icon: "⚡", label: "Started 1-Line Auto-Build", detail: "", tone: "ai" };
         case "cuppy_autobuild_ok":
             return { icon: "⚡", label: "Completed 1-Line Auto-Build", detail: "", tone: "success" };
+        case "cuppy_reward_prompt":
+            return { icon: "🎬", label: "Saw +5 Cuppy AI Video Ad Popup", detail: str(props?.surface || ""), tone: "ai" };
+        case "cuppy_reward_watch":
+            return { icon: "👆", label: "Tapped Watch Short Video Ad", detail: str(props?.surface || ""), tone: "cta" };
+        case "cuppy_reward_granted":
+            return { icon: "✅", label: "Watched Full Video Ad (+5 AI Unlocked!)", detail: str(props?.surface || ""), tone: "success" };
+        case "cuppy_reward_nofill":
+            return { icon: "🎁", label: "Ad No-Fill Fallback (+5 AI Given)", detail: str(props?.surface || ""), tone: "ai" };
+        case "cuppy_reward_skip":
+            return { icon: "⏭️", label: "Closed Video Ad Early", detail: str(props?.surface || ""), tone: "error" };
         case "wizard_create_ok":
             return {
                 icon: "🎉",

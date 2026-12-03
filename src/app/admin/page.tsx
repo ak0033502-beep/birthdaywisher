@@ -442,6 +442,47 @@ async function OverviewTab({ period }: { period: AdminPeriod }) {
             </div>
 
             <Card
+                title={`🎬 Cuppy AI Rewarded Video Ads (${period.label}) — ${fmt(o.rewardAds.watched)} Full Ads Watched`}
+                sub="Triggered only after 6 free Cuppy AI clicks: shows how many people saw the popup, tapped Watch Ad, and completed the full video ad."
+                wide
+            >
+                <div className="adm-kpis adm-kpis-4">
+                    <Kpi
+                        label="👀 Popup Shown (7th Click)"
+                        value={o.rewardAds.prompts}
+                        hint={`${fmt(o.rewardAds.promptUsers)} unique creators`}
+                    />
+                    <Kpi
+                        label="👆 Tapped Watch Ad"
+                        value={o.rewardAds.taps}
+                        hint={
+                            o.rewardAds.prompts > 0
+                                ? `${pct(Math.min(1, o.rewardAds.taps / o.rewardAds.prompts))} tap rate · ${fmt(o.rewardAds.tapUsers)} users`
+                                : "waiting for first tap"
+                        }
+                    />
+                    <Kpi
+                        label="✅ Full Video Ad Watched"
+                        value={o.rewardAds.watched}
+                        hint={
+                            o.rewardAds.taps > 0
+                                ? `${pct(Math.min(1, o.rewardAds.watched / o.rewardAds.taps))} completed · ${fmt(o.rewardAds.watchedUsers)} users`
+                                : "earned +5 AI rewrites"
+                        }
+                    />
+                    <Kpi
+                        label="📡 Ad Fill · Early Skips"
+                        value={
+                            o.rewardAds.watched + o.rewardAds.nofill > 0
+                                ? pct(o.rewardAds.watched / (o.rewardAds.watched + o.rewardAds.nofill))
+                                : "—"
+                        }
+                        hint={`${fmt(o.rewardAds.nofill)} no-fill · ${fmt(o.rewardAds.skips)} closed early`}
+                    />
+                </div>
+            </Card>
+
+            <Card
                 title={`💰 Memory Vault Willingness-to-Pay Test — ${vault.claimed} / ${vault.totalSpots} Paid-Intent Clicks (${vault.spotsLeft} Free Gifts Left)`}
                 sub="Users see ONLY real prices (₹9 / ₹19 in India · $1.99 / $3.99 Global · £1.49 / £2.99 UK) — FREE surprise appears only AFTER they click to buy!"
                 wide
@@ -1044,6 +1085,67 @@ async function CuppyAiTab({ period }: { period: AdminPeriod }) {
                 <Kpi label="Median AI speed" value={k.p50Ms ? ms(k.p50Ms) : "—"} hint={k.p75Ms ? `p75: ${ms(k.p75Ms)}` : "real user calls"} />
                 <Kpi label="Cache hits · DB cost" value={`${fmt(k.cached)} · ₹0`} hint="0 DB queries on /api/cuppy" />
             </div>
+
+            {/* 🎬 Dedicated Rewarded Video Ad Funnel Card */}
+            <Card
+                title={`🎬 Rewarded Video Ad Funnel (${period.label}) — ${fmt(k.rewardWatches)} Tapped · ${fmt(k.rewardGranted)} Full Ads Watched`}
+                sub={`GAM Unit: ${c.config.rewardedAdUnit || "/23404638416/cuppy_rewarded"} · Shows exact user progression from seeing the 7th-click popup → tapping Watch Ad → finishing the video timer.`}
+                wide
+            >
+                <div className="adm-kpis" style={{ marginBottom: 14 }}>
+                    <Kpi
+                        label="👀 Popup Shown"
+                        value={k.rewardPrompts}
+                        hint={`${fmt(k.rewardPromptUsers)} creators hit limit`}
+                    />
+                    <Kpi
+                        label="👆 Tapped Watch Ad"
+                        value={k.rewardWatches}
+                        hint={
+                            k.rewardPrompts > 0
+                                ? `${pct(Math.min(1, k.rewardWatches / k.rewardPrompts))} tap rate (${fmt(k.rewardWatchUsers)} users)`
+                                : "waiting for taps"
+                        }
+                    />
+                    <Kpi
+                        label="✅ Full Ad Watched"
+                        value={k.rewardGranted}
+                        hint={
+                            k.rewardWatches > 0
+                                ? `${pct(Math.min(1, k.rewardGranted / k.rewardWatches))} finished (${fmt(k.rewardGrantedUsers)} users)`
+                                : "reward granted"
+                        }
+                    />
+                    <Kpi
+                        label="📡 Google Ad Fill %"
+                        value={
+                            k.rewardGranted + k.rewardNofill > 0
+                                ? pct(k.rewardGranted / (k.rewardGranted + k.rewardNofill))
+                                : "—"
+                        }
+                        hint={`${fmt(k.rewardNofill)} no-fill fallbacks`}
+                    />
+                    <Kpi
+                        label="⏭️ Closed Early"
+                        value={k.rewardSkips}
+                        hint="closed before timer"
+                    />
+                    <Kpi
+                        label="🧁 Bonus AI Unlocked"
+                        value={(k.rewardGranted + k.rewardNofill) * (c.config.rewardedBonusClicks ?? 5)}
+                        hint={`+${c.config.rewardedBonusClicks ?? 5} rewrites each`}
+                    />
+                </div>
+                {k.rewardPrompts > 0 && (
+                    <Funnel
+                        steps={[
+                            { key: `Saw "+${c.config.rewardedBonusClicks ?? 5} Cuppy AI" Popup (after ${c.config.freeClicksLimit ?? 6} free clicks)`, n: k.rewardPrompts },
+                            { key: 'Tapped "🎬 Watch 1 Short Ad" Button', n: k.rewardWatches },
+                            { key: "Watched Full Video Ad (Reward Granted)", n: k.rewardGranted },
+                        ]}
+                    />
+                )}
+            </Card>
 
             {/* 3. Daily Free-Tier Quota Meter (IST Today) */}
             <Card
