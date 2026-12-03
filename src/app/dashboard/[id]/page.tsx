@@ -134,7 +134,8 @@ export default function DashboardPage({ params }: { params: Promise<{ id: string
                                 {error || "Wish not found."}
                             </p>
                             <div style={{ display: "flex", gap: 10, justifyContent: "center", flexWrap: "wrap" }}>
-                                <Link href="/create" className="bw-btn bw-btn-primary bw-btn-sm">🎁 Create a New Surprise</Link>
+                                <Link href="/my-wishes" className="bw-btn bw-btn-primary bw-btn-sm">📊 My Created Wishes</Link>
+                                <Link href="/create" className="bw-btn bw-btn-ghost bw-btn-sm">🎁 Create a New Surprise</Link>
                                 <Link href="/" className="bw-btn bw-btn-ghost bw-btn-sm">← Back to Home</Link>
                             </div>
                         </div>
@@ -200,6 +201,8 @@ export default function DashboardPage({ params }: { params: Promise<{ id: string
                 <div className="bw-container bw-page-hero-in">
                     <nav aria-label="Breadcrumb" className="bw-crumbs">
                         <Link href="/">Home</Link>
+                        <span aria-hidden="true"> › </span>
+                        <Link href="/my-wishes">Track My Wishes</Link>
                         <span aria-hidden="true"> › </span>
                         <span aria-current="page">Wish Analytics</span>
                     </nav>

@@ -10,6 +10,7 @@ import { ShareModal } from "@/components/ui/ShareModal";
 import { useSiteLanguage } from "@/lib/SiteLanguageContext";
 import { getSiteTranslations } from "@/lib/siteTranslations";
 import { ReviewPrompt, shouldAskReview } from "@/components/review/ReviewPrompt";
+import { saveCreatorWish } from "@/lib/creatorWishes";
 
 export function WizardLayout({
     children,
@@ -59,11 +60,14 @@ export function WizardLayout({
                     setIsGenerated(true);
                     if (shouldAskReview("creator")) setTimeout(() => setAskReview(true), 9000);
                     clearWizardProgress();
-                    // Save creator token for analytics dashboard
+                    // Save creator token & history for analytics dashboard
                     if (data.creatorToken) {
-                        try {
-                            localStorage.setItem(`creator_token_${data.id}`, data.creatorToken);
-                        } catch { /* ignore */ }
+                        saveCreatorWish({
+                            id: data.id,
+                            creatorToken: data.creatorToken,
+                            recipientName: wishData.targetName || wishData.coupleName || "",
+                            wishType: wishData.wishType === "anniversary" ? "anniversary" : "birthday",
+                        });
                     }
                 } else {
                     console.error("Failed to generate link.", data);

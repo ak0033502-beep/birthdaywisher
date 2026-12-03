@@ -14,6 +14,7 @@ import { Hero3D } from "./Hero3D";
 import { PartyFooter } from "@/components/party/PartyFooter";
 import { GiveawayHeroPill } from "@/components/giveaway/GiveawayPromoCard";
 import { getHomeStrings, HOME_FAQ_EN, type HomeStrings } from "./homeStrings";
+import { CREATOR_WISHES_EVENT, getSavedCreatorWishes, type SavedCreatorWish } from "@/lib/creatorWishes";
 
 /* ---------- Structured data (English; Google & AI crawlers read SSR HTML + JSON-LD) ---------- */
 function buildStructuredData(reviews?: PublicReviewsSummary) {
@@ -126,7 +127,19 @@ export function HomeClient({ initialReviews }: { initialReviews?: PublicReviewsS
   const structuredData = useMemo(() => buildStructuredData(initialReviews), [initialReviews]);
 
   const [hint, setHint] = useState<{ msg: string | null; cta: boolean }>({ msg: null, cta: false });
+  const [savedWishes, setSavedWishes] = useState<SavedCreatorWish[]>([]);
   const onHint = useCallback((msg: string | null, cta = false) => setHint({ msg, cta }), []);
+
+  useEffect(() => {
+    const sync = () => setSavedWishes(getSavedCreatorWishes());
+    sync();
+    window.addEventListener(CREATOR_WISHES_EVENT, sync);
+    window.addEventListener("storage", sync);
+    return () => {
+      window.removeEventListener(CREATOR_WISHES_EVENT, sync);
+      window.removeEventListener("storage", sync);
+    };
+  }, []);
 
   return (
     <div className="party" ref={rootRef}>
@@ -148,6 +161,44 @@ export function HomeClient({ initialReviews }: { initialReviews?: PublicReviewsS
               <Link href="/create" className="bw-btn bw-btn-primary bw-magnetic">🎁 {s.createBirthdayWish}</Link>
               <a href="#see" className="bw-btn bw-btn-ghost">{h.seeDemo}</a>
             </div>
+            {savedWishes.length > 0 && (
+              <div
+                style={{
+                  position: "relative",
+                  zIndex: 3,
+                  maxWidth: 420,
+                  marginTop: 14,
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 8,
+                  flexWrap: "wrap",
+                  padding: "8px 14px",
+                  borderRadius: 14,
+                  background: "color-mix(in srgb, var(--p-grape) 10%, var(--p-card))",
+                  border: "1px solid color-mix(in srgb, var(--p-grape) 32%, var(--p-line))",
+                  fontSize: 13,
+                  fontWeight: 800,
+                }}
+              >
+                <span>
+                  📊 Sent{savedWishes[0].recipientName ? ` ${savedWishes[0].recipientName}'s` : " a"} wish?
+                </span>
+                <Link
+                  href={`/dashboard/${savedWishes[0].id}`}
+                  style={{ color: "var(--p-pink)", textDecoration: "underline", whiteSpace: "nowrap" }}
+                >
+                  Track live opens →
+                </Link>
+                {savedWishes.length > 1 && (
+                  <Link
+                    href="/my-wishes"
+                    style={{ color: "var(--p-muted)", fontSize: 12, whiteSpace: "nowrap" }}
+                  >
+                    · All ({savedWishes.length})
+                  </Link>
+                )}
+              </div>
+            )}
             <div className="bw-hero-meta">
               <span>{h.readyIn}</span>
               <span>{h.anniversaryQ} <Link href="/anniversary">{h.createOne}</Link></span>

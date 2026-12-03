@@ -17,6 +17,7 @@ import { GameConfigEditor, GAME_LIBRARY } from "@/components/wizard2/gameEditors
 import { ReviewPrompt, shouldAskReview } from "@/components/review/ReviewPrompt";
 import { KeepAliveCard } from "@/components/vault/KeepAliveCard";
 import { GiveawayCreatorCard } from "@/components/giveaway/GiveawayPromoCard";
+import { saveCreatorWish } from "@/lib/creatorWishes";
 import { track } from "@/lib/track";
 
 const DEMO: { [K in GameType]: BlockConfigMap[K] } = {
@@ -144,7 +145,12 @@ export function GameMaker({ game, slug }: { game: GameType; slug: string }) {
             const res = await fetch("/api/wish", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(wish) });
             const data = await res.json();
             if (!res.ok || !data.id) throw new Error(data.error || "Could not create the link");
-            try { if (data.creatorToken) localStorage.setItem(`creator_token_${data.id}`, data.creatorToken); } catch { /* ignore */ }
+            saveCreatorWish({
+                id: data.id,
+                creatorToken: data.creatorToken,
+                recipientName: name.trim(),
+                wishType: "birthday",
+            });
             setCreatedId(data.id);
             setLink(`${window.location.origin}/wish/${data.id}`);
             track("game_maker_create", { game, message: !!message.trim() });
@@ -183,6 +189,7 @@ export function GameMaker({ game, slug }: { game: GameType; slug: string }) {
                         <div className="wz2-share">
                             <a className="bw-btn bw-btn-primary bw-btn-sm" style={{ background: "#25D366", boxShadow: "none" }} href={`https://wa.me/?text=${encodeURIComponent(share)}`} target="_blank" rel="noopener noreferrer" onClick={() => triggerReview(4500)}>💬 Send on WhatsApp</a>
                             <a className="bw-btn bw-btn-ghost bw-btn-sm" href={link} target="_blank" rel="noopener noreferrer">👀 Try it</a>
+                            <Link className="bw-btn bw-btn-ghost bw-btn-sm" href={`/dashboard/${createdId}`}>📊 Track Reactions</Link>
                         </div>
                         <KeepAliveCard wishId={createdId} surface="game_finish" variant="party" />
                         <GiveawayCreatorCard surface="game_finish" />

@@ -25,6 +25,7 @@ import { SOUNDTRACK_OPTIONS, normalizeSoundtrack, prefetchStyleBgm, startBgm, ty
 import { ReviewPrompt, shouldAskReview } from "@/components/review/ReviewPrompt";
 import { KeepAliveCard } from "@/components/vault/KeepAliveCard";
 import { GiveawayCreatorCard } from "@/components/giveaway/GiveawayPromoCard";
+import { saveCreatorWish } from "@/lib/creatorWishes";
 
 const DRAFT_KEY = "bw-wizard2-draft";
 
@@ -213,7 +214,13 @@ export function Wizard2() {
                 ai: aiUsed,
                 secs: Math.round((Date.now() - openedAt.current) / 1000),
             }, data.id);
-            try { if (data.creatorToken) localStorage.setItem(`creator_token_${data.id}`, data.creatorToken); } catch { /* ignore */ }
+            saveCreatorWish({
+                id: data.id,
+                creatorToken: data.creatorToken,
+                slug: activeSlug || undefined,
+                recipientName: name,
+                wishType: d.wishType,
+            });
             try { localStorage.removeItem(DRAFT_KEY); } catch { /* ignore */ }
             setResult({ id: data.id, slug: activeSlug || undefined });
             goTo("finish");
@@ -904,6 +911,8 @@ function LinkStep({ d, patch, Name, chap, env }: { d: Draft; patch: (p: Partial<
 function Finish({ result, d, Name, onAgain, celebrate }: { result: { id: string; slug?: string }; d: Draft; Name: string; onAgain: () => void; celebrate: (el?: Element | null, n?: number) => void }) {
     const [open, setOpen] = useState(false);
     const [copied, setCopied] = useState(false);
+    const [dashCopied, setDashCopied] = useState(false);
+    const [sharedOnce, setSharedOnce] = useState(false);
     const [askReview, setAskReview] = useState(false);
     const reviewTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
     const giftRef = useRef<HTMLDivElement>(null);
@@ -916,6 +925,7 @@ function Finish({ result, d, Name, onAgain, celebrate }: { result: { id: string;
     useEffect(() => () => { if (reviewTimer.current) clearTimeout(reviewTimer.current); }, []);
     const origin = typeof window !== "undefined" ? window.location.origin : "https://www.birthdaywisher.fun";
     const link = result.slug ? `${origin}/w/${result.slug}` : `${origin}/wish/${result.id}`;
+    const dashLink = `${origin}/dashboard/${result.id}`;
     const shareText = `${d.previewText || `🎁 ${Name}, you've got a surprise! Tap to open`}\n${link}`;
     const badges = ["🎉 First Surprise", ...(isOn(d, "photos") && getConfig(d, "photos").items.length >= 3 ? ["📸 Memory Master"] : []), ...(isOn(d, "voice") && getConfig(d, "voice").audioUrl ? ["🎤 Voice of Love"] : []), ...(d.recipient.vibe === "hardcore-roast" ? ["🔥 Roast King"] : []), ...(isOn(d, "quiz") ? ["🧠 Quiz Master"] : []), ...(chosenGames(d).length && d.wantGames ? ["🎮 Game Maker"] : [])];
 
@@ -930,13 +940,65 @@ function Finish({ result, d, Name, onAgain, celebrate }: { result: { id: string;
                 <>
                     <div className="wz2-linkbox">
                         <code>{link.replace(/^https?:\/\//, "")}</code>
-                        <button type="button" className="bw-btn bw-btn-primary bw-btn-sm" onClick={async () => { track("share_copy"); queueReview(2200); try { await navigator.clipboard.writeText(link); setCopied(true); setTimeout(() => setCopied(false), 1800); } catch { /* clipboard blocked */ } }}>{copied ? "Copied ✓" : "Copy"}</button>
+                        <button type="button" className="bw-btn bw-btn-primary bw-btn-sm" onClick={async () => { track("share_copy"); setSharedOnce(true); queueReview(2800); try { await navigator.clipboard.writeText(link); setCopied(true); setTimeout(() => setCopied(false), 1800); } catch { /* clipboard blocked */ } }}>{copied ? "Copied ✓" : "Copy"}</button>
                     </div>
                     <div className="wz2-share">
-                        <a className="bw-btn bw-btn-primary bw-btn-sm" style={{ background: "#25D366", boxShadow: "none" }} href={`https://wa.me/?text=${encodeURIComponent(shareText)}`} target="_blank" rel="noopener noreferrer" onClick={() => { track("share_whatsapp"); queueReview(4500); }}>💬 Send on WhatsApp</a>
+                        <a className="bw-btn bw-btn-primary bw-btn-sm" style={{ background: "#25D366", boxShadow: "none" }} href={`https://wa.me/?text=${encodeURIComponent(shareText)}`} target="_blank" rel="noopener noreferrer" onClick={() => { track("share_whatsapp"); setSharedOnce(true); queueReview(5000); }}>💬 Send on WhatsApp</a>
                         <a className="bw-btn bw-btn-ghost bw-btn-sm" href={link} target="_blank" rel="noopener noreferrer" onClick={() => track("share_preview")}>👀 Preview it first</a>
-                        <Link className="bw-btn bw-btn-ghost bw-btn-sm" href={`/dashboard/${result.id}`}>📊 Views dashboard</Link>
                     </div>
+
+                    {/* 🔔 Prominent Live Reaction Tracker Card */}
+                    <div
+                        className="bw-card"
+                        style={{
+                            maxWidth: 560,
+                            margin: "18px auto 0",
+                            padding: "16px 18px",
+                            textAlign: "left",
+                            borderRadius: 20,
+                            border: sharedOnce
+                                ? "2px solid var(--p-grape)"
+                                : "1.5px solid color-mix(in srgb, var(--p-grape) 38%, var(--p-line))",
+                            background: sharedOnce
+                                ? "color-mix(in srgb, var(--p-grape) 10%, var(--p-card))"
+                                : "color-mix(in srgb, var(--p-grape) 5%, var(--p-card))",
+                        }}
+                    >
+                        <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 4, flexWrap: "wrap" }}>
+                            <span style={{ fontSize: 20 }} aria-hidden="true">📊</span>
+                            <b style={{ fontFamily: "var(--p-font-display)", fontSize: 17 }}>
+                                {sharedOnce ? `Sent! Now track when ${Name} opens it` : `Know when ${Name} opens your surprise!`}
+                            </b>
+                        </div>
+                        <p style={{ margin: "0 0 12px", fontSize: 13.5, fontWeight: 700, color: "var(--p-muted)", lineHeight: 1.45 }}>
+                            See live views, total seconds spent, and which photo, game, or message {Name} loved most. Saved automatically under <b>📊 Track Wish</b> on this browser!
+                        </p>
+                        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                            <Link
+                                href={`/dashboard/${result.id}`}
+                                className="bw-btn bw-btn-primary bw-btn-sm"
+                                style={{ background: "linear-gradient(135deg, var(--p-grape), var(--p-pink))" }}
+                            >
+                                📊 Open Live Reaction Tracker →
+                            </Link>
+                            <button
+                                type="button"
+                                className="bw-btn bw-btn-ghost bw-btn-sm"
+                                onClick={async () => {
+                                    try {
+                                        await navigator.clipboard.writeText(dashLink);
+                                        setDashCopied(true);
+                                        setTimeout(() => setDashCopied(false), 1800);
+                                    } catch {
+                                        /* ignore */
+                                    }
+                                }}
+                            >
+                                {dashCopied ? "✅ Tracker Link Copied!" : "🔖 Copy My Tracker Link"}
+                            </button>
+                        </div>
+                    </div>
+
                     <KeepAliveCard wishId={result.id} surface="finish" variant="party" />
                     <GiveawayCreatorCard surface="finish" />
                     <div className="wz2-badges">{badges.map((b) => <span key={b} className="wz2-badge">{b}</span>)}</div>

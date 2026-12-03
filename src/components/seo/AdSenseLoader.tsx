@@ -6,7 +6,7 @@ import { usePathname } from "next/navigation";
 const ADSENSE_CLIENT = "ca-pub-6302942607473891";
 
 // Routes that must stay 100% ad-free (creating a wish, opening a wish, admin, creator dashboard)
-export const NO_ADS_PREFIX = /^\/(wish|w|create|admin|dashboard|dev)(\/|$)/;
+export const NO_ADS_PREFIX = /^\/(wish|w|create|admin|dashboard|my-wishes|dev)(\/|$)/;
 
 function purgeAutoAdsFromDom() {
     const selectors = [
