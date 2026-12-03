@@ -10,7 +10,8 @@ import {
     PRODUCTHUNT_BADGE_DARK,
     PRODUCTHUNT_BADGE_LIGHT,
     PRODUCTHUNT_EMBED_HREF,
-    PRODUCTHUNT_URL,
+    SAASHUB_BADGE_HREF,
+    SAASHUB_BADGE_IMG,
     TRUSTPILOT_REVIEW_URL,
 } from "@/lib/site";
 import { track } from "@/lib/track";
@@ -28,28 +29,17 @@ export function PartyFooter() {
                     <div>
                         <div className="bw-logo" style={{ marginBottom: 12 }}><BrandMark size={30} /><span>BirthdayWisher<b>.fun</b></span></div>
                         <p>{s.footerDesc}</p>
-                        <div style={{ marginTop: 14, display: "flex", flexWrap: "wrap", gap: 8 }}>
+                        {/* Row 1: Social & Review Pills (Aligned Side-by-Side) */}
+                        <div style={{ marginTop: 14, display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
                             <a
                                 href={INSTAGRAM_URL}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                aria-label="Follow BirthdayWisher.fun on Instagram"
-                                style={{
-                                    display: "inline-flex",
-                                    alignItems: "center",
-                                    gap: 8,
-                                    padding: "8px 14px",
-                                    borderRadius: 999,
-                                    background: "var(--p-surface)",
-                                    border: "1.5px solid var(--p-line)",
-                                    boxShadow: "var(--p-shadow)",
-                                    color: "var(--p-text)",
-                                    fontWeight: 800,
-                                    fontSize: 13,
-                                    textDecoration: "none",
-                                }}
+                                className="bw-foot-pill is-ig"
+                                aria-label={`Follow ${INSTAGRAM_HANDLE} on Instagram`}
+                                title={INSTAGRAM_HANDLE}
                             >
-                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
                                     <defs>
                                         <linearGradient id="ig-grad" x1="2" y1="22" x2="22" y2="2" gradientUnits="userSpaceOnUse">
                                             <stop offset="0%" stopColor="#FF9F43" />
@@ -61,60 +51,83 @@ export function PartyFooter() {
                                     <circle cx="12" cy="12" r="4.3" stroke="url(#ig-grad)" strokeWidth="2.2" />
                                     <circle cx="17.4" cy="6.6" r="1.3" fill="#FF5C8A" />
                                 </svg>
-                                <span>{INSTAGRAM_HANDLE}</span>
+                                <span>Instagram ↗</span>
                             </a>
                             <a
                                 href={TRUSTPILOT_REVIEW_URL}
                                 target="_blank"
                                 rel="noopener noreferrer"
+                                className="bw-foot-pill is-tp"
                                 onClick={() => track("cta_click", { label: "trustpilot_footer" })}
                                 aria-label="Review BirthdayWisher.fun on Trustpilot"
-                                style={{
-                                    display: "inline-flex",
-                                    alignItems: "center",
-                                    gap: 6,
-                                    padding: "8px 14px",
-                                    borderRadius: 999,
-                                    background: "var(--p-surface)",
-                                    border: "1.5px solid rgba(0, 182, 122, 0.42)",
-                                    boxShadow: "var(--p-shadow)",
-                                    color: "var(--p-text)",
-                                    fontWeight: 800,
-                                    fontSize: 13,
-                                    textDecoration: "none",
-                                }}
                             >
                                 <span aria-hidden="true">💚</span>
-                                <span>Review on Trustpilot ↗</span>
+                                <span>Trustpilot ↗</span>
                             </a>
-                            <a
-                                href={PRODUCTHUNT_EMBED_HREF}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="bw-ph-badge"
-                                onClick={() => track("cta_click", { label: "producthunt_footer" })}
+                        </div>
+
+                        {/* Row 2: Compact Verified Badges Strip */}
+                        <div style={{ marginTop: 12 }}>
+                            <div
+                                style={{
+                                    fontSize: 10,
+                                    fontWeight: 800,
+                                    letterSpacing: "0.9px",
+                                    textTransform: "uppercase",
+                                    color: "var(--p-muted)",
+                                    opacity: 0.72,
+                                    marginBottom: 6,
+                                }}
                             >
-                                {/* eslint-disable-next-line @next/next/no-img-element */}
-                                <img
-                                    className="bw-ph-light"
-                                    alt="BirthdayWisher.fun - Free interactive wish maker & birthday wishes game link | Product Hunt"
-                                    width={172}
-                                    height={37}
-                                    loading="lazy"
-                                    decoding="async"
-                                    src={PRODUCTHUNT_BADGE_LIGHT}
-                                />
-                                {/* eslint-disable-next-line @next/next/no-img-element */}
-                                <img
-                                    className="bw-ph-dark"
-                                    alt="BirthdayWisher.fun - Free interactive wish maker & birthday wishes game link | Product Hunt"
-                                    width={172}
-                                    height={37}
-                                    loading="lazy"
-                                    decoding="async"
-                                    src={PRODUCTHUNT_BADGE_DARK}
-                                />
-                            </a>
+                                Featured &amp; Verified On
+                            </div>
+                            <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
+                                <a
+                                    href={PRODUCTHUNT_EMBED_HREF}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="bw-ph-badge"
+                                    onClick={() => track("cta_click", { label: "producthunt_footer" })}
+                                >
+                                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                                    <img
+                                        className="bw-ph-light"
+                                        alt="BirthdayWisher.fun - Free interactive wish maker & birthday wishes game link | Product Hunt"
+                                        width={144}
+                                        height={31}
+                                        loading="lazy"
+                                        decoding="async"
+                                        src={PRODUCTHUNT_BADGE_LIGHT}
+                                    />
+                                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                                    <img
+                                        className="bw-ph-dark"
+                                        alt="BirthdayWisher.fun - Free interactive wish maker & birthday wishes game link | Product Hunt"
+                                        width={144}
+                                        height={31}
+                                        loading="lazy"
+                                        decoding="async"
+                                        src={PRODUCTHUNT_BADGE_DARK}
+                                    />
+                                </a>
+                                <a
+                                    href={SAASHUB_BADGE_HREF}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="bw-saashub-badge"
+                                    onClick={() => track("cta_click", { label: "saashub_footer" })}
+                                >
+                                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                                    <img
+                                        src={SAASHUB_BADGE_IMG}
+                                        alt="Birthdaywisher.fun badge"
+                                        width={93}
+                                        height={31}
+                                        loading="lazy"
+                                        decoding="async"
+                                    />
+                                </a>
+                            </div>
                         </div>
                     </div>
                     <div>
@@ -154,9 +167,6 @@ export function PartyFooter() {
                         <ul>
                             <li><Link href="/about">About Us</Link></li>
                             <li><Link href="/contact">Contact</Link></li>
-                            <li><a href={INSTAGRAM_URL} target="_blank" rel="noopener noreferrer">Instagram</a></li>
-                            <li><a href={TRUSTPILOT_REVIEW_URL} target="_blank" rel="noopener noreferrer">Trustpilot Reviews</a></li>
-                            <li><a href={PRODUCTHUNT_URL} target="_blank" rel="noopener noreferrer">Product Hunt</a></li>
                             <li><Link href="/privacy">Privacy Policy</Link></li>
                             <li><Link href="/terms">Terms &amp; Conditions</Link></li>
                             <li><Link href="/disclaimer">Disclaimer</Link></li>

@@ -16,6 +16,10 @@ export const PRODUCTHUNT_BADGE_LIGHT =
     "https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1334338&theme=light&t=1795968029020";
 export const PRODUCTHUNT_BADGE_DARK =
     "https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1334338&theme=dark&t=1795968029020";
+export const SAASHUB_URL = "https://www.saashub.com/birthdaywisher-fun";
+export const SAASHUB_BADGE_HREF =
+    "https://www.saashub.com/birthdaywisher-fun?utm_source=badge&utm_campaign=badge&utm_content=birthdaywisher-fun&badge_variant=color&badge_kind=approved";
+export const SAASHUB_BADGE_IMG = "https://cdn-b.saashub.com/img/badges/approved-color.png?v=1";
 
 /** Build an absolute URL on the canonical host, e.g. absUrl("/blog") */
 export function absUrl(path = "/"): string {

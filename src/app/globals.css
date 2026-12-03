@@ -177,21 +177,74 @@ html[data-ad-free="1"] div[id^="google-anno-"] {
   pointer-events: none !important;
 }
 
-/* Official Product Hunt footer badge — compact pill-matched size + Day/Night switch */
-.bw-ph-badge {
+/* Footer social pills & verified badges — uniform cursor lift & glow */
+.bw-foot-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 33px;
+  padding: 0 11px;
+  border-radius: 999px;
+  background: var(--p-surface);
+  color: var(--p-text);
+  font-weight: 800;
+  font-size: 12px;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.2s ease, border-color 0.2s ease, color 0.2s ease;
+}
+.bw-foot-pill.is-ig {
+  gap: 6px;
+  border: 1.5px solid var(--p-line);
+}
+.bw-foot-pill.is-tp {
+  gap: 5px;
+  border: 1.5px solid rgba(0, 182, 122, 0.38);
+}
+.bw-foot-pill:hover {
+  transform: translateY(-2.5px) scale(1.02);
+  box-shadow: 0 6px 14px rgba(43, 34, 64, 0.12);
+}
+.bw-foot-pill.is-ig:hover {
+  border-color: var(--p-pink);
+  color: var(--p-pink);
+}
+.bw-foot-pill.is-tp:hover {
+  border-color: #00b67a;
+  color: #00a36c;
+}
+.bw-foot-pill:active {
+  transform: translateY(0) scale(0.98);
+}
+
+.bw-ph-badge,
+.bw-saashub-badge {
   display: inline-flex;
   align-items: center;
   line-height: 0;
-  border-radius: 999px;
-  transition: transform 0.2s ease;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), filter 0.2s ease;
 }
-.bw-ph-badge:hover {
-  transform: translateY(-2px);
+.bw-ph-badge:hover,
+.bw-saashub-badge:hover {
+  transform: translateY(-2.5px) scale(1.02);
+  filter: drop-shadow(0 5px 10px rgba(43, 34, 64, 0.14));
+}
+.bw-ph-badge:active,
+.bw-saashub-badge:active {
+  transform: translateY(0) scale(0.98);
 }
 .bw-ph-badge img {
   display: block;
-  width: 172px;
-  height: 37px;
+  width: 144px;
+  height: 31px;
+}
+.bw-saashub-badge img {
+  display: block;
+  max-width: 150px;
+  height: 31px;
+  width: auto;
 }
 html[data-party="night"] .bw-ph-light {
   display: none !important;
