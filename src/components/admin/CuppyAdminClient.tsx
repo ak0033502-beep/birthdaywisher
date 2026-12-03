@@ -101,9 +101,65 @@ export function CuppySwitchboard({ initial }: { initial: CuppyAdminConfig }) {
                         {cfg.allowNoFilter ? "Hide 💀 No-Filter" : "Show 💀 No-Filter"}
                     </button>
                 </div>
+
+                <div className="adm-ai-sw-card" style={{ gridColumn: "1 / -1" }}>
+                    <div>
+                        <b>
+                            🎬 Rewarded Video Ad Gate:{" "}
+                            {cfg.rewardedEnabled !== false
+                                ? `LIVE (${cfg.freeClicksLimit ?? 6} Free → +${cfg.rewardedBonusClicks ?? 5} per Ad)`
+                                : "OFF (Unlimited Free Clicks)"}
+                        </b>
+                        <small>
+                            Uses GAM <code>{cfg.rewardedAdUnit || "/23404638416/cuppy_rewarded"}</code> on live site (and Google&apos;s official sample video ad on localhost). Auto-grants fallback credits if Google has no ad in auction.
+                        </small>
+                    </div>
+                    <button
+                        type="button"
+                        className={`adm-btn ${cfg.rewardedEnabled !== false ? "ghost" : ""}`}
+                        disabled={busy}
+                        onClick={() => void save({ rewardedEnabled: cfg.rewardedEnabled === false })}
+                    >
+                        {cfg.rewardedEnabled !== false ? "Turn Ad Gate OFF" : "Turn Ad Gate ON"}
+                    </button>
+                </div>
             </div>
 
             <div className="adm-ai-fields">
+                <label className="adm-ai-lbl">
+                    <span>Free Cuppy Clicks per Creator (Daily)</span>
+                    <select
+                        value={cfg.freeClicksLimit ?? 6}
+                        onChange={(e) => setCfg({ ...cfg, freeClicksLimit: Number(e.target.value) as 4 | 6 | 8 | 12 })}
+                    >
+                        <option value={4}>4 Free Clicks before Video Ad</option>
+                        <option value={6}>6 Free Clicks before Video Ad (Recommended — 80% users unaffected)</option>
+                        <option value={8}>8 Free Clicks before Video Ad</option>
+                        <option value={12}>12 Free Clicks before Video Ad</option>
+                    </select>
+                </label>
+
+                <label className="adm-ai-lbl">
+                    <span>Bonus Clicks per Watched Video Ad</span>
+                    <select
+                        value={cfg.rewardedBonusClicks ?? 5}
+                        onChange={(e) => setCfg({ ...cfg, rewardedBonusClicks: Number(e.target.value) as 3 | 5 | 8 })}
+                    >
+                        <option value={3}>+3 Cuppy AI Rewrites per Ad</option>
+                        <option value={5}>+5 Cuppy AI Rewrites per Ad (Recommended)</option>
+                        <option value={8}>+8 Cuppy AI Rewrites per Ad</option>
+                    </select>
+                </label>
+
+                <label className="adm-ai-lbl wide">
+                    <span>Google Ad Manager Rewarded Ad Unit Path</span>
+                    <input
+                        type="text"
+                        maxLength={80}
+                        value={cfg.rewardedAdUnit || "/23404638416/cuppy_rewarded"}
+                        onChange={(e) => setCfg({ ...cfg, rewardedAdUnit: e.target.value })}
+                    />
+                </label>
                 <label className="adm-ai-lbl">
                     <span>Primary Cloud Engine</span>
                     <select

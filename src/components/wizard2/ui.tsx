@@ -2,6 +2,13 @@
 
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import type { WishType } from "@/lib/wish/schema";
+import {
+    PRODUCTION_REWARDED_UNIT,
+    consumeCuppyCredit,
+    ensureGptLoaded,
+    getRemainingCuppyCredits,
+    playCuppyRewardedAd,
+} from "@/lib/cuppyRewarded";
 import { track } from "@/lib/track";
 
 /* ---------- Wizard settings: Cuppy mascot / sounds / celebrations (saved) ---------- */
@@ -65,6 +72,10 @@ export interface CuppyChatContext {
     storyMemory?: string;
     allowAsk?: boolean;
     allowNoFilter?: boolean;
+    rewardedEnabled?: boolean;
+    freeClicksLimit?: number;
+    rewardedBonusClicks?: number;
+    rewardedAdUnit?: string;
 }
 
 export function Cuppy({
@@ -85,6 +96,17 @@ export function Cuppy({
     const [question, setQuestion] = useState("");
     const [reply, setReply] = useState("");
     const [thinking, setThinking] = useState(false);
+    const [rewardGate, setRewardGate] = useState<{ open: boolean; q: string; busy: boolean; note: string }>({
+        open: false,
+        q: "",
+        busy: false,
+        note: "",
+    });
+
+    const rEnabled = chatCtx?.rewardedEnabled !== false;
+    const fLimit = chatCtx?.freeClicksLimit ?? 6;
+    const bAmount = chatCtx?.rewardedBonusClicks ?? 5;
+    const adUnit = chatCtx?.rewardedAdUnit || PRODUCTION_REWARDED_UNIT;
 
     useEffect(() => {
         if (!happyKey) return;
@@ -98,9 +120,15 @@ export function Cuppy({
         setAskOpen(false);
     }, [chatCtx?.stepId]);
 
-    const sendQuestion = async (qRaw?: string) => {
+    const sendQuestion = async (qRaw?: string, bypassGate = false) => {
         const q = (qRaw ?? question).trim();
         if (!q || thinking) return;
+        if (rEnabled && !bypassGate && getRemainingCuppyCredits(fLimit).remaining <= 0) {
+            setRewardGate({ open: true, q, busy: false, note: "" });
+            track("cuppy_reward_prompt", { surface: "chat" });
+            void ensureGptLoaded();
+            return;
+        }
         setThinking(true);
         try {
             const res = await fetch("/api/cuppy", {
@@ -144,6 +172,9 @@ export function Cuppy({
                     hasHint: true,
                     hasMemory: Boolean(chatCtx?.storyMemory),
                 });
+                if (!data.cached && rEnabled) {
+                    consumeCuppyCredit();
+                }
                 setReply(data.items[0].text);
                 setQuestion("");
                 setHappy(true);
@@ -230,6 +261,54 @@ export function Cuppy({
                             </button>
                         ))}
                     </div>
+                    {rewardGate.open && (
+                        <div className="bw-card" style={{ marginTop: 10, padding: "12px 14px", borderRadius: 16, textAlign: "center" }}>
+                            <p style={{ margin: "0 0 8px", fontSize: 13, fontWeight: 700 }}>
+                                You&apos;ve used your {fLimit} free Cuppy AI clicks! Watch 1 short video ad to unlock <b>+{bAmount} extra rewrites</b>.
+                            </p>
+                            {rewardGate.note && (
+                                <p style={{ margin: "0 0 8px", fontSize: 12, color: "#e11d48", fontWeight: 700 }}>{rewardGate.note}</p>
+                            )}
+                            <div style={{ display: "flex", gap: 8, justifyContent: "center", flexWrap: "wrap" }}>
+                                <button
+                                    type="button"
+                                    className="bw-btn bw-btn-primary bw-btn-sm"
+                                    disabled={rewardGate.busy}
+                                    onClick={async () => {
+                                        setRewardGate((g) => ({ ...g, busy: true, note: "" }));
+                                        track("cuppy_reward_watch", { surface: "chat" });
+                                        const res = await playCuppyRewardedAd({ adUnit, bonusAmount: bAmount });
+                                        if (res.outcome === "granted" || res.outcome === "nofill_fallback") {
+                                            track(res.outcome === "granted" ? "cuppy_reward_granted" : "cuppy_reward_nofill", {
+                                                surface: "chat",
+                                                bonus: res.grantedCredits,
+                                            });
+                                            const pendingQ = rewardGate.q;
+                                            setRewardGate({ open: false, q: "", busy: false, note: "" });
+                                            void sendQuestion(pendingQ, true);
+                                        } else {
+                                            track("cuppy_reward_skip", { surface: "chat" });
+                                            setRewardGate((g) => ({
+                                                ...g,
+                                                busy: false,
+                                                note: `Watch until the timer finishes to unlock +${bAmount} clicks.`,
+                                            }));
+                                        }
+                                    }}
+                                >
+                                    {rewardGate.busy ? "🎬 Loading ad…" : `🎬 Watch Ad (+${bAmount} Cuppy AI)`}
+                                </button>
+                                <button
+                                    type="button"
+                                    className="bw-btn bw-btn-ghost bw-btn-sm"
+                                    disabled={rewardGate.busy}
+                                    onClick={() => setRewardGate({ open: false, q: "", busy: false, note: "" })}
+                                >
+                                    Cancel
+                                </button>
+                            </div>
+                        </div>
+                    )}
                 </div>
             )}
         </div>

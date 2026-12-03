@@ -9,6 +9,10 @@ export interface CuppyAdminConfig {
     allowNoFilter: boolean;
     primaryEngine: PrimaryEngineMode;
     rateLimit10m: 15 | 35 | 60;
+    rewardedEnabled: boolean;
+    freeClicksLimit: 4 | 6 | 8 | 12;
+    rewardedBonusClicks: 3 | 5 | 8;
+    rewardedAdUnit: string;
     directorNote: string;
     pausePreset: PausePresetId;
     pauseCustomMessage: string;
@@ -30,22 +34,35 @@ export const PAUSE_PRESET_MESSAGES: Record<Exclude<PausePresetId, "custom">, { l
     },
 };
 
+export const DEFAULT_REWARDED_AD_UNIT = "/23404638416/cuppy_rewarded";
+
 export const DEFAULT_CUPPY_CONFIG: CuppyAdminConfig = {
     enabled: true,
     allowNoFilter: true,
     primaryEngine: "auto",
     rateLimit10m: 35,
+    rewardedEnabled: true,
+    freeClicksLimit: 6,
+    rewardedBonusClicks: 5,
+    rewardedAdUnit: DEFAULT_REWARDED_AD_UNIT,
     directorNote: "",
     pausePreset: "kitchen",
     pauseCustomMessage: "",
 };
 
 const BANNED_EMOJI_RE = /[\u2728\u{1F31F}\u2B50\u{1F4AB}\u{1F496}\u{1F320}\u2734\u2747]\uFE0F?/gu;
+const AD_UNIT_RE = /^\/\d{5,20}\/[A-Za-z0-9_/-]{2,80}$/;
 
 export function normalizeCuppyConfig(raw?: Partial<CuppyAdminConfig> | null): CuppyAdminConfig {
     if (!raw || typeof raw !== "object") return { ...DEFAULT_CUPPY_CONFIG };
     const rate = Number(raw.rateLimit10m);
     const rateLimit10m: 15 | 35 | 60 = rate === 15 ? 15 : rate === 60 ? 60 : 35;
+    const fLim = Number(raw.freeClicksLimit);
+    const freeClicksLimit: 4 | 6 | 8 | 12 = fLim === 4 ? 4 : fLim === 8 ? 8 : fLim === 12 ? 12 : 6;
+    const bLim = Number(raw.rewardedBonusClicks);
+    const rewardedBonusClicks: 3 | 5 | 8 = bLim === 3 ? 3 : bLim === 8 ? 8 : 5;
+    const rawUnit = typeof raw.rewardedAdUnit === "string" ? raw.rewardedAdUnit.trim() : "";
+    const rewardedAdUnit = AD_UNIT_RE.test(rawUnit) ? rawUnit : DEFAULT_REWARDED_AD_UNIT;
     const primaryEngine: PrimaryEngineMode =
         raw.primaryEngine === "gemini" || raw.primaryEngine === "groq" ? raw.primaryEngine : "auto";
     const pausePreset: PausePresetId =
@@ -57,6 +74,10 @@ export function normalizeCuppyConfig(raw?: Partial<CuppyAdminConfig> | null): Cu
         allowNoFilter: raw.allowNoFilter !== false,
         primaryEngine,
         rateLimit10m,
+        rewardedEnabled: raw.rewardedEnabled !== false,
+        freeClicksLimit,
+        rewardedBonusClicks,
+        rewardedAdUnit,
         directorNote: typeof raw.directorNote === "string"
             ? raw.directorNote.replace(BANNED_EMOJI_RE, "").trim().slice(0, 220)
             : "",

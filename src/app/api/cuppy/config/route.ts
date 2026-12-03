@@ -11,6 +11,10 @@ export async function GET() {
             enabled: cfg.enabled,
             allowNoFilter: cfg.allowNoFilter,
             pauseMessage: resolvePauseMessage(cfg),
+            rewardedEnabled: cfg.rewardedEnabled,
+            freeClicksLimit: cfg.freeClicksLimit,
+            rewardedBonusClicks: cfg.rewardedBonusClicks,
+            rewardedAdUnit: cfg.rewardedAdUnit,
         },
         {
             headers: {

@@ -1,8 +1,17 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { CuppyAutoBuild, CuppyItem, CuppySpice, CuppyTask, CuppyTone } from "@/lib/cuppyAi";
 import type { WishType } from "@/lib/wish/schema";
+import {
+    CUPPY_CREDITS_EVENT,
+    PRODUCTION_REWARDED_UNIT,
+    consumeCuppyCredit,
+    ensureGptLoaded,
+    getRemainingCuppyCredits,
+    playCuppyRewardedAd,
+} from "@/lib/cuppyRewarded";
 import { track } from "@/lib/track";
 import type { EditorEnv } from "./editors";
 import { CUPPY_SVG } from "./ui";
@@ -11,6 +20,10 @@ export interface PublicCuppyStatus {
     enabled: boolean;
     allowNoFilter: boolean;
     pauseMessage: string;
+    rewardedEnabled?: boolean;
+    freeClicksLimit?: number;
+    rewardedBonusClicks?: number;
+    rewardedAdUnit?: string;
 }
 
 export const DEFAULT_PUBLIC_CUPPY_STATUS: PublicCuppyStatus = {
@@ -18,7 +31,198 @@ export const DEFAULT_PUBLIC_CUPPY_STATUS: PublicCuppyStatus = {
     allowNoFilter: true,
     pauseMessage:
         "🧁 Cuppy is baking fresh birthday cupcakes right now! Meanwhile, tap one of Cuppy's handpicked favourites below ❤️",
+    rewardedEnabled: true,
+    freeClicksLimit: 6,
+    rewardedBonusClicks: 5,
+    rewardedAdUnit: PRODUCTION_REWARDED_UNIT,
 };
+
+export function useCuppyRewardedGate(status: PublicCuppyStatus = DEFAULT_PUBLIC_CUPPY_STATUS, surface: string) {
+    const enabled = status.rewardedEnabled !== false;
+    const freeLimit = status.freeClicksLimit ?? 6;
+    const bonusAmount = status.rewardedBonusClicks ?? 5;
+    const adUnit = status.rewardedAdUnit || PRODUCTION_REWARDED_UNIT;
+
+    const [credits, setCredits] = useState(() => getRemainingCuppyCredits(freeLimit));
+    const [promptOpen, setPromptOpen] = useState(false);
+    const [adBusy, setAdBusy] = useState(false);
+    const [earlyNote, setEarlyNote] = useState("");
+    const pendingActionRef = useRef<(() => void | Promise<void>) | null>(null);
+
+    const sync = useCallback(() => {
+        setCredits(getRemainingCuppyCredits(freeLimit));
+    }, [freeLimit]);
+
+    useEffect(() => {
+        sync();
+        window.addEventListener(CUPPY_CREDITS_EVENT, sync);
+        window.addEventListener("storage", sync);
+        return () => {
+            window.removeEventListener(CUPPY_CREDITS_EVENT, sync);
+            window.removeEventListener("storage", sync);
+        };
+    }, [sync]);
+
+    /** Returns true if allowed to run right now; otherwise opens the opt-in Rewarded Video modal. */
+    const checkOrPrompt = useCallback(
+        (action: () => void | Promise<void>): boolean => {
+            if (!enabled) return true;
+            const cur = getRemainingCuppyCredits(freeLimit);
+            setCredits(cur);
+            if (cur.remaining > 0) return true;
+            pendingActionRef.current = action;
+            setEarlyNote("");
+            setPromptOpen(true);
+            track("cuppy_reward_prompt", { surface });
+            void ensureGptLoaded();
+            return false;
+        },
+        [enabled, freeLimit, surface],
+    );
+
+    const recordCompletedCall = useCallback(() => {
+        if (!enabled) return;
+        consumeCuppyCredit();
+        const next = getRemainingCuppyCredits(freeLimit);
+        setCredits(next);
+        if (next.remaining <= 1) {
+            void ensureGptLoaded();
+        }
+    }, [enabled, freeLimit]);
+
+    const startWatchAd = useCallback(async () => {
+        if (adBusy) return;
+        setAdBusy(true);
+        setEarlyNote("");
+        track("cuppy_reward_watch", { surface });
+        const res = await playCuppyRewardedAd({ adUnit, bonusAmount });
+        setAdBusy(false);
+        sync();
+
+        if (res.outcome === "granted" || res.outcome === "nofill_fallback") {
+            track(res.outcome === "granted" ? "cuppy_reward_granted" : "cuppy_reward_nofill", {
+                surface,
+                bonus: res.grantedCredits,
+            });
+            setPromptOpen(false);
+            const nextFn = pendingActionRef.current;
+            pendingActionRef.current = null;
+            if (nextFn) void nextFn();
+        } else {
+            track("cuppy_reward_skip", { surface });
+            setEarlyNote(`Please watch until the short timer finishes to unlock +${bonusAmount} Cuppy AI rewrites.`);
+        }
+    }, [adBusy, adUnit, bonusAmount, surface, sync]);
+
+    const closePrompt = useCallback(() => {
+        if (adBusy) return;
+        setPromptOpen(false);
+        setEarlyNote("");
+        pendingActionRef.current = null;
+    }, [adBusy]);
+
+    return {
+        rewardedEnabled: enabled,
+        freeLimit,
+        bonusAmount,
+        credits,
+        promptOpen,
+        adBusy,
+        earlyNote,
+        checkOrPrompt,
+        recordCompletedCall,
+        startWatchAd,
+        closePrompt,
+    };
+}
+
+export function CuppyRewardModal({
+    open,
+    busy,
+    freeLimit,
+    bonusAmount,
+    earlyNote,
+    onWatch,
+    onClose,
+}: {
+    open: boolean;
+    busy: boolean;
+    freeLimit: number;
+    bonusAmount: number;
+    earlyNote: string;
+    onWatch: () => void;
+    onClose: () => void;
+}) {
+    if (!open || typeof document === "undefined") return null;
+    return createPortal(
+        <div
+            className="party"
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Unlock +${bonusAmount} Cuppy AI rewrites`}
+            onClick={onClose}
+            style={{
+                position: "fixed",
+                inset: 0,
+                zIndex: 1200,
+                background: "rgba(20, 14, 34, 0.62)",
+                backdropFilter: "blur(5px)",
+                display: "grid",
+                placeItems: "center",
+                padding: 18,
+            }}
+        >
+            <div
+                className="bw-card"
+                onClick={(e) => e.stopPropagation()}
+                style={{
+                    width: "min(430px, 100%)",
+                    padding: "24px 22px",
+                    borderRadius: 24,
+                    textAlign: "center",
+                    display: "grid",
+                    gap: 12,
+                    boxShadow: "0 20px 50px rgba(0,0,0,0.28)",
+                }}
+            >
+                <div style={{ width: 54, height: 54, margin: "0 auto" }} aria-hidden="true">
+                    {CUPPY_SVG}
+                </div>
+                <h3 style={{ fontFamily: "var(--p-font-display)", fontSize: 22, fontWeight: 800, margin: 0 }}>
+                    Unlock +{bonusAmount} More Cuppy AI Rewrites 🧁
+                </h3>
+                <p style={{ margin: 0, fontSize: 14, fontWeight: 700, color: "var(--p-muted)", lineHeight: 1.5 }}>
+                    You&apos;ve used your {freeLimit} free Cuppy AI generations today! Watch 1 short video ad to unlock{" "}
+                    <b style={{ color: "var(--p-text)" }}>+{bonusAmount} extra Cuppy AI rewrites</b> instantly.
+                </p>
+                {earlyNote && (
+                    <div className="wz2-error" style={{ margin: 0, fontSize: 12.5, padding: "8px 10px" }}>
+                        {earlyNote}
+                    </div>
+                )}
+                <button
+                    type="button"
+                    className="bw-btn bw-btn-primary"
+                    disabled={busy}
+                    onClick={onWatch}
+                    style={{ width: "100%", justifyContent: "center" }}
+                >
+                    {busy ? "🎬 Loading short video ad…" : `🎬 Watch 1 Short Ad (+${bonusAmount} Cuppy AI)`}
+                </button>
+                <button
+                    type="button"
+                    className="bw-btn bw-btn-ghost bw-btn-sm"
+                    disabled={busy}
+                    onClick={onClose}
+                    style={{ width: "100%", justifyContent: "center" }}
+                >
+                    No thanks, I&apos;ll write myself
+                </button>
+            </div>
+        </div>,
+        document.body,
+    );
+}
 
 interface CuppyAiBoxProps {
     task: Exclude<CuppyTask, "chat" | "autobuild">;
@@ -293,6 +497,7 @@ export function CuppyAiBox({
     onPick,
 }: CuppyAiBoxProps) {
     const status = env.cuppyStatus ?? DEFAULT_PUBLIC_CUPPY_STATUS;
+    const gate = useCuppyRewardedGate(status, task);
     const [cozyPaused, setCozyPaused] = useState(!status.enabled);
     const [cozyMsg, setCozyMsg] = useState(status.pauseMessage);
     const [cozyStyle, setCozyStyle] = useState<"romantic" | "heartfelt" | "hinglish" | "funny">("romantic");
@@ -387,9 +592,12 @@ export function CuppyAiBox({
         );
     }
 
-    const askCuppy = async (toneOverride?: CuppyTone, spiceOverride?: CuppySpice, fresh = true) => {
+    const askCuppy = async (toneOverride?: CuppyTone, spiceOverride?: CuppySpice, fresh = true, bypassGate = false) => {
         const chosenTone = toneOverride ?? activeTone;
         const chosenSpice = spiceOverride ?? effectiveSpice;
+        if (!bypassGate && !gate.checkOrPrompt(() => askCuppy(chosenTone, chosenSpice, fresh, true))) {
+            return;
+        }
         setActiveTone(chosenTone);
         setLoading(true);
         setError("");
@@ -449,6 +657,9 @@ export function CuppyAiBox({
                 hasHint: Boolean(hint.trim()),
                 hasMemory: Boolean(env.storyMemory),
             });
+            if (!data.cached) {
+                gate.recordCompletedCall();
+            }
             setItems(data.items);
             env.onAiUsed?.("assist");
             env.react();
@@ -479,6 +690,11 @@ export function CuppyAiBox({
                         <small>
                             For {env.name || (env.wishType === "anniversary" ? "them" : "your person")}
                             {env.storyMemory ? " · 🧠 Remembers your earlier steps" : " · Free AI"}
+                            {gate.rewardedEnabled && gate.credits.used >= Math.max(2, gate.freeLimit - 2)
+                                ? gate.credits.remaining > 0
+                                    ? ` · 🧁 ${gate.credits.remaining} left`
+                                    : ` · 🎬 Tap Write for +${gate.bonusAmount} free`
+                                : ""}
                         </small>
                     </div>
                 </div>
@@ -615,6 +831,15 @@ export function CuppyAiBox({
                     {justPicked && <CuppyFeedbackBar contextLabel={`${task} · ${activeTone}`} />}
                 </div>
             )}
+            <CuppyRewardModal
+                open={gate.promptOpen}
+                busy={gate.adBusy}
+                freeLimit={gate.freeLimit}
+                bonusAmount={gate.bonusAmount}
+                earlyNote={gate.earlyNote}
+                onWatch={() => void gate.startWatchAd()}
+                onClose={gate.closePrompt}
+            />
         </div>
     );
 }
@@ -643,6 +868,7 @@ export function CuppyMagicAutoBuild({
     const [presetIdx, setPresetIdx] = useState(2);
     const [busy, setBusy] = useState(false);
     const [err, setErr] = useState("");
+    const gate = useCuppyRewardedGate(status, "autobuild");
 
     // Cozy Pause Layer 1: cleanly hide the Auto-Build strip when Cuppy AI is paused so nobody hits a dead button!
     if (!status.enabled) return null;
@@ -650,9 +876,12 @@ export function CuppyMagicAutoBuild({
     const visibleTones = status.allowNoFilter ? AUTOBUILD_TONES : AUTOBUILD_TONES.filter((t) => !t.hot);
     const preset = visibleTones[presetIdx] || visibleTones[0];
 
-    const runAutoBuild = async (btnEl: HTMLElement | null) => {
+    const runAutoBuild = async (btnEl: HTMLElement | null, bypassGate = false) => {
         if (!brief.trim() || busy) {
             setErr("Write 1 short line about them first 👆");
+            return;
+        }
+        if (!bypassGate && !gate.checkOrPrompt(() => runAutoBuild(btnEl, true))) {
             return;
         }
         setBusy(true);
@@ -693,6 +922,9 @@ export function CuppyMagicAutoBuild({
                 hasHint: true,
                 hasMemory: false,
             });
+            if (!data.cached) {
+                gate.recordCompletedCall();
+            }
             track("cuppy_ai_pick", { task: "autobuild", tone: preset.id, spice: preset.spice });
             onBuilt(data.autoBuild, btnEl);
         } catch (e) {
@@ -786,6 +1018,15 @@ export function CuppyMagicAutoBuild({
                 ))}
             </div>
             {err && <div className="wz2-error" style={{ marginTop: 8, padding: "7px 11px", fontSize: 12.5 }}>{err}</div>}
+            <CuppyRewardModal
+                open={gate.promptOpen}
+                busy={gate.adBusy}
+                freeLimit={gate.freeLimit}
+                bonusAmount={gate.bonusAmount}
+                earlyNote={gate.earlyNote}
+                onWatch={() => void gate.startWatchAd()}
+                onClose={gate.closePrompt}
+            />
         </div>
     );
 }

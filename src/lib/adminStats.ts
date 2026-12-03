@@ -930,6 +930,11 @@ export async function getCuppyAdminStats(periodArg: AdminPeriodArg) {
                     COUNT(*) FILTER (WHERE name IN ('cuppy_ai_gen','cuppy_ai_ask') AND props->>'hasHint' = 'true')::int AS with_hint,
                     COUNT(*) FILTER (WHERE name IN ('cuppy_ai_gen','cuppy_ai_ask') AND props->>'hasMemory' = 'true')::int AS with_memory,
                     COUNT(*) FILTER (WHERE name IN ('cuppy_ai_gen','cuppy_ai_ask') AND props->>'tone' = 'polish')::int AS polish_uses,
+                    COUNT(*) FILTER (WHERE name = 'cuppy_reward_prompt')::int AS reward_prompts,
+                    COUNT(*) FILTER (WHERE name = 'cuppy_reward_watch')::int AS reward_watches,
+                    COUNT(*) FILTER (WHERE name = 'cuppy_reward_granted')::int AS reward_granted,
+                    COUNT(*) FILTER (WHERE name = 'cuppy_reward_nofill')::int AS reward_nofill,
+                    COUNT(*) FILTER (WHERE name = 'cuppy_reward_skip')::int AS reward_skips,
                     PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY (CASE WHEN (props->>'ms') ~ '^[0-9]+(\.[0-9]+)?$' THEN (props->>'ms')::float END))
                         FILTER (WHERE name = 'cuppy_ai_gen' AND (props->>'ms') ~ '^[0-9]+(\.[0-9]+)?$' AND (props->>'ms')::float > 0 AND COALESCE(props->>'cached','false') <> 'true') AS p50_ms,
                     PERCENTILE_CONT(0.75) WITHIN GROUP (ORDER BY (CASE WHEN (props->>'ms') ~ '^[0-9]+(\.[0-9]+)?$' THEN (props->>'ms')::float END))
@@ -1207,6 +1212,11 @@ export async function getCuppyAdminStats(periodArg: AdminPeriodArg) {
             withHint: num(k.with_hint),
             withMemory: num(k.with_memory),
             polishUses: num(k.polish_uses),
+            rewardPrompts: num(k.reward_prompts),
+            rewardWatches: num(k.reward_watches),
+            rewardGranted: num(k.reward_granted),
+            rewardNofill: num(k.reward_nofill),
+            rewardSkips: num(k.reward_skips),
             p50Ms: num(k.p50_ms),
             p75Ms: num(k.p75_ms),
         },

@@ -1072,6 +1072,13 @@ async function CuppyAiTab({ period }: { period: AdminPeriod }) {
                     <li><span>Groq Open-Source calls today (IST)</span><b>{fmt(tq.groqToday)}</b></li>
                     <li><span>Engine 1 → Engine 2 auto-failover saves</span><b>{fmt(tq.failoversToday)} today · {fmt(k.failovers)} ({period.label})</b></li>
                     <li><span>429 burst blocks ({period.label})</span><b>{fmt(k.rateLimited)}</b></li>
+                    <li>
+                        <span>🎬 Rewarded Video Gate ({period.label})</span>
+                        <b>
+                            {fmt(k.rewardPrompts)} prompts → {fmt(k.rewardWatches)} clicked Watch → {fmt(k.rewardGranted)} completed ads
+                            {k.rewardNofill > 0 ? ` (${fmt(k.rewardNofill)} no-fill fallbacks)` : ""}
+                        </b>
+                    </li>
                 </ul>
             </Card>
 

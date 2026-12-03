@@ -106,6 +106,10 @@ export function Wizard2() {
                         enabled: j.enabled,
                         allowNoFilter: j.allowNoFilter !== false,
                         pauseMessage: typeof j.pauseMessage === "string" ? j.pauseMessage : DEFAULT_PUBLIC_CUPPY_STATUS.pauseMessage,
+                        rewardedEnabled: j.rewardedEnabled !== false,
+                        freeClicksLimit: typeof j.freeClicksLimit === "number" ? j.freeClicksLimit : 6,
+                        rewardedBonusClicks: typeof j.rewardedBonusClicks === "number" ? j.rewardedBonusClicks : 5,
+                        rewardedAdUnit: typeof j.rewardedAdUnit === "string" ? j.rewardedAdUnit : DEFAULT_PUBLIC_CUPPY_STATUS.rewardedAdUnit,
                     });
                 }
             })
@@ -316,6 +320,10 @@ export function Wizard2() {
                                     storyMemory,
                                     allowAsk: cuppyStatus.enabled,
                                     allowNoFilter: cuppyStatus.allowNoFilter,
+                                    rewardedEnabled: cuppyStatus.rewardedEnabled,
+                                    freeClicksLimit: cuppyStatus.freeClicksLimit,
+                                    rewardedBonusClicks: cuppyStatus.rewardedBonusClicks,
+                                    rewardedAdUnit: cuppyStatus.rewardedAdUnit,
                                 }}
                             />
                         )}
