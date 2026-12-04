@@ -9,6 +9,7 @@ import { getSiteTranslations } from "@/lib/siteTranslations";
 import { usePartyTheme } from "./partyTheme";
 import { BrandMark } from "./BrandLogo";
 import { CREATOR_WISHES_EVENT, getSavedCreatorWishes, type SavedCreatorWish } from "@/lib/creatorWishes";
+import { setSnowEnabled, useSnowEnabled } from "@/lib/snow";
 
 /** Clean, uncongested "Joyful Party" Navbar with conditional My Wish pill + unified More/Settings popover. */
 export function PartyNavbar() {
@@ -20,6 +21,8 @@ export function PartyNavbar() {
     const [menuOpen, setMenuOpen] = useState(false);
     const [langPickerOpen, setLangPickerOpen] = useState(false);
     const [savedWishes, setSavedWishes] = useState<SavedCreatorWish[]>([]);
+    const snowOn = useSnowEnabled();
+    const isHome = pathname === "/";
     const ref = useRef<HTMLDivElement>(null);
     const current = languages.find((l) => l.code === lang);
 
@@ -86,6 +89,20 @@ export function PartyNavbar() {
                             📊
                             {wishCount > 1 && <span className="bw-icon-dot">{wishCount}</span>}
                         </Link>
+                    )}
+
+                    {/* Homepage snow on/off */}
+                    {isHome && (
+                        <button
+                            type="button"
+                            className={`bw-icon-btn bw-snow-btn ${snowOn ? "is-on" : ""}`}
+                            onClick={() => setSnowEnabled(!snowOn)}
+                            aria-pressed={snowOn}
+                            title={snowOn ? "Turn snow off" : "Turn snow on"}
+                            aria-label={snowOn ? "Turn snow off" : "Turn snow on"}
+                        >
+                            ❄️
+                        </button>
                     )}
 
                     {/* 1-Tap Day / Night Toggle */}

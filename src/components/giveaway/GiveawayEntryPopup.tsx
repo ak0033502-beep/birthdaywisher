@@ -12,6 +12,8 @@ import {
 } from "@/lib/giveawayTypes";
 
 const POPUP_DISMISS_KEY = "bw_reelfest_popup_ts";
+// Popup shows prizes at 54px: use pre-sized 192px WebP thumbs (public/giveaway/thumb) instead of the full photos
+const popupThumb = (src: string) => src.replace("/giveaway/", "/giveaway/thumb/").replace(/\.jpe?g$/, ".webp");
 const COOLDOWN_MS = 24 * 60 * 60 * 1000; // 24 hours exact
 
 const BLOCKED_PREFIXES = ["/giveaway", "/create", "/wish/", "/w/", "/admin", "/dev/", "/api/"];
@@ -215,7 +217,7 @@ export function GiveawayEntryPopup() {
                                 >
                                     <div className="gw-pop-gift-img">
                                         {/* eslint-disable-next-line @next/next/no-img-element */}
-                                        <img src={p.imageSrc} alt={p.shortTitle} loading="eager" decoding="async" />
+                                        <img src={popupThumb(p.imageSrc)} alt={p.shortTitle} loading="eager" decoding="async" />
                                     </div>
                                     <div className="gw-pop-gift-meta">
                                         <span className="gw-pop-gift-tag">{p.valueLabel}</span>
@@ -232,7 +234,7 @@ export function GiveawayEntryPopup() {
                                 <div className="gw-pop-global-img">
                                     {/* eslint-disable-next-line @next/next/no-img-element */}
                                     <img
-                                        src="/giveaway/amazon-pay-card.jpg"
+                                        src="/giveaway/thumb/amazon-pay-card.webp"
                                         alt="$25 USD Official Digital Gift Card"
                                         loading="eager"
                                         decoding="async"

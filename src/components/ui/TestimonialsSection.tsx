@@ -2,11 +2,13 @@
 
 import "./testimonials.css";
 import { useState, useEffect, useCallback, useMemo } from "react";
+import dynamic from "next/dynamic";
 import { Heart } from "lucide-react";
-import { ReviewModal } from "./ReviewModal";
 import type { PublicReview, PublicReviewsSummary } from "@/lib/reviews";
 import { TRUSTPILOT_REVIEW_URL } from "@/lib/site";
 import { track } from "@/lib/track";
+
+const ReviewModal = dynamic(() => import("./ReviewModal").then((m) => m.ReviewModal), { ssr: false });
 
 const FACE_LABEL: Record<number, { e: string; label: string }> = {
     5: { e: "🥳", label: "Amazing!" },
@@ -46,6 +48,18 @@ export function TestimonialsSection({ initialData }: { initialData?: PublicRevie
         initialData?.stats ?? { totalCount: 0, averageRating: 0, amazingCount: 0, lovedCount: 0 },
     );
     const [isModalOpen, setIsModalOpen] = useState(false);
+    const [modalWarm, setModalWarm] = useState(false);
+    useEffect(() => {
+        const w = window as Window & { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number; cancelIdleCallback?: (id: number) => void };
+        let idle = 0;
+        const timer = window.setTimeout(() => {
+            if (w.requestIdleCallback) idle = w.requestIdleCallback(() => setModalWarm(true), { timeout: 4000 });
+            else setModalWarm(true);
+        }, 6000);
+        return () => { window.clearTimeout(timer); if (idle && w.cancelIdleCallback) w.cancelIdleCallback(idle); };
+    }, []);
+    // Review form (framer-motion) is loaded only once someone opens it, or quietly when the browser is idle
+    const modalLoaded = isModalOpen || modalWarm;
 
     const fetchLatest = useCallback(() => {
         fetch("/api/reviews", { cache: "no-store" })
@@ -261,11 +275,13 @@ export function TestimonialsSection({ initialData }: { initialData?: PublicRevie
                 )}
             </div>
 
-            <ReviewModal
-                isOpen={isModalOpen}
-                onClose={() => setIsModalOpen(false)}
-                onSubmitted={fetchLatest}
-            />
+            {modalLoaded && (
+                <ReviewModal
+                    isOpen={isModalOpen}
+                    onClose={() => setIsModalOpen(false)}
+                    onSubmitted={fetchLatest}
+                />
+            )}
         </>
     );
 }

@@ -11,6 +11,7 @@ import { JsonLd } from "@/components/seo/JsonLd";
 import { Bunting, GiftCube, Balloons } from "@/components/party/Decor";
 import { burst, useReveal, useTier, useTiltAndMagnet, type Tier } from "@/components/party/interactions";
 import { Hero3D } from "./Hero3D";
+import { SnowLayer } from "./SnowLayer";
 import { PartyFooter } from "@/components/party/PartyFooter";
 import { GiveawayHeroPill } from "@/components/giveaway/GiveawayPromoCard";
 import { getHomeStrings, HOME_FAQ_EN, type HomeStrings } from "./homeStrings";
@@ -142,8 +143,9 @@ export function HomeClient({ initialReviews }: { initialReviews?: PublicReviewsS
   }, []);
 
   return (
-    <div className="party" ref={rootRef}>
+    <div className="party bw-home" ref={rootRef}>
       <JsonLd data={structuredData} />
+      <SnowLayer />
 
       {/* ① HERO */}
       <header className="bw-hero">

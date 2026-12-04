@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { SNOW_LITE_EVENT, SNOW_SPILL_EVENT, type SnowSpill } from "@/lib/snow";
 
 /* =========================================================
    Homepage hero 3D scene (procedural: zero model downloads)
@@ -13,10 +14,15 @@ export type SceneOptions = {
     onPop?: (x: number, y: number) => void;
     onGift?: (x: number, y: number) => void;
     onTooSlow?: () => void;
+    /** Fired once shaders are compiled and the first frame is drawn (safe to reveal the canvas). */
+    onReady?: () => void;
 };
 
 type BalloonRec = {
     g: THREE.Group;
+    cap: THREE.Mesh;
+    snow: number;
+    shake: number;
     str?: THREE.Line;
     home: THREE.Vector3;
     phase: number;
@@ -68,6 +74,31 @@ export function initScene(container: HTMLElement, opts: SceneOptions = {}) {
     const balloonMats = PALETTE.map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.22, metalness: 0.08, emissive: c, emissiveIntensity: 0 }));
     const stringMat = new THREE.LineBasicMaterial({ color: 0x8a7fa8, transparent: true, opacity: 0.55 });
 
+    /* ---------- Snow caps (grow while homepage snow is ON) ---------- */
+    // Balloon top is a sphere of radius 0.95. The cap is a lumpy shell whose rim sits flush with the
+    // surface at full size; scaling it from 0.88 → 1 makes it "push out" of the balloon like piling snow.
+    const CAP_MIN = 0.88;
+    const capGeo = (() => {
+        const g = new THREE.SphereGeometry(1, 32, 14, 0, Math.PI * 2, 0, 0.78);
+        const p = g.attributes.position;
+        const v = new THREE.Vector3();
+        for (let i = 0; i < p.count; i++) {
+            v.fromBufferAttribute(p, i);
+            const phi = Math.acos(Math.min(1, Math.max(-1, v.y)));
+            const az = Math.atan2(v.z, v.x);
+            const edge = 0.6 + 0.07 * Math.sin(az * 5) + 0.04 * Math.sin(az * 9 + 1.3);
+            const k = Math.max(0, 1 - Math.pow(phi / edge, 2));
+            const r = phi > edge ? 0.93 : 0.952 + 0.14 * k + 0.012 * Math.sin(az * 7 + phi * 9) * k;
+            v.normalize().multiplyScalar(r);
+            p.setXYZ(i, v.x, v.y, v.z);
+        }
+        g.computeVertexNormals();
+        return g;
+    })();
+    const snowMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, metalness: 0, emissive: 0xe4eeff, emissiveIntensity: 0.12 });
+    let snowTarget = document.documentElement.getAttribute("data-snow") === "on" ? 1 : 0;
+    let giftSnow = 0;
+
     const clickable: THREE.Object3D[] = [];
     const balloons: BalloonRec[] = [];
 
@@ -77,11 +108,15 @@ export function initScene(container: HTMLElement, opts: SceneOptions = {}) {
         const knot = new THREE.Mesh(knotGeo, balloonMats[colorIdx % 5]);
         knot.position.y = -1.36;
         knot.rotation.x = Math.PI;
-        g.add(body, knot);
+        const cap = new THREE.Mesh(capGeo, snowMat);
+        cap.rotation.y = Math.random() * Math.PI * 2;
+        cap.scale.setScalar(CAP_MIN);
+        cap.visible = false;
+        g.add(body, knot, cap);
         g.scale.setScalar(scale);
         body.userData.balloon = g;
         clickable.push(body);
-        return g;
+        return { g, cap };
     }
     function makeString(from: THREE.Vector3, to: THREE.Vector3) {
         const mid = from.clone().lerp(to, 0.5).add(new THREE.Vector3(0.25, 0, 0));
@@ -106,6 +141,20 @@ export function initScene(container: HTMLElement, opts: SceneOptions = {}) {
     const bowL = new THREE.Mesh(bowGeo, ribbonMat); bowL.position.set(-0.26, 0.38, 0); bowL.rotation.set(0, 0, 0.6);
     const bowR = new THREE.Mesh(bowGeo, ribbonMat); bowR.position.set(0.26, 0.38, 0); bowR.rotation.set(0, 0, -0.6);
     lid.add(lidMesh, lr1, lr2, bowL, bowR);
+    // Lumpy snow slab on the gift lid (rises out of the lid as snow piles up)
+    const lidSnowGeo = (() => {
+        const g = new THREE.BoxGeometry(1.74, 0.16, 1.74, 12, 1, 12);
+        const p = g.attributes.position;
+        for (let i = 0; i < p.count; i++) {
+            const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+            if (y > 0) p.setY(i, y + 0.035 * Math.sin(x * 6.3) * Math.cos(z * 5.1) + 0.03 * (1 - Math.min(1, (x * x + z * z) / 1.5)));
+        }
+        g.computeVertexNormals();
+        return g;
+    })();
+    const lidSnow = new THREE.Mesh(lidSnowGeo, snowMat);
+    lidSnow.visible = false;
+    lid.add(lidSnow);
     lid.position.y = 0.87;
     gift.add(box, rib1, rib2, lid);
     gift.rotation.set(0.12, -0.5, 0);
@@ -115,20 +164,20 @@ export function initScene(container: HTMLElement, opts: SceneOptions = {}) {
     const tie = new THREE.Vector3(0, 1.3, 0);
     ([[-1.4, 4.6, 0.2, 0, 1], [0.1, 5.4, -0.4, 1, 1.05], [1.5, 4.5, 0.3, 3, 0.95], [-0.6, 3.6, 0.9, 2, 0.85], [0.9, 3.4, 0.9, 4, 0.8]] as const)
         .forEach(([x, y, z, c, s], i) => {
-            const b = makeBalloon(c, s);
+            const { g: b, cap } = makeBalloon(c, s);
             b.position.set(x, y, z);
             const str = makeString(tie, new THREE.Vector3(x, y - 1.35 * s, z));
             cluster.add(b, str);
-            balloons.push({ g: b, str, home: b.position.clone(), phase: i * 1.3, popped: false, t: 0, inCluster: true, scale: s, rise: 0 });
+            balloons.push({ g: b, cap, snow: 0, shake: 0, str, home: b.position.clone(), phase: i * 1.3, popped: false, t: 0, inCluster: true, scale: s, rise: 0 });
         });
 
     const free: BalloonRec[] = [];
     for (let i = 0; i < 6; i++) {
         const s = 0.45 + Math.random() * 0.45;
-        const b = makeBalloon(i, s);
+        const { g: b, cap } = makeBalloon(i, s);
         b.position.set(0, (Math.random() - 0.5) * 8, -5 + Math.random() * 5);
         scene.add(b);
-        const rec: BalloonRec = { g: b, home: b.position.clone(), phase: Math.random() * 6, popped: false, t: 0, inCluster: false, scale: s, rise: 0.15 + Math.random() * 0.2 };
+        const rec: BalloonRec = { g: b, cap, snow: 0, shake: 0, home: b.position.clone(), phase: Math.random() * 6, popped: false, t: 0, inCluster: false, scale: s, rise: 0.15 + Math.random() * 0.2 };
         balloons.push(rec); free.push(rec);
     }
 
@@ -174,9 +223,11 @@ export function initScene(container: HTMLElement, opts: SceneOptions = {}) {
         partyLights.forEach((l) => (l.intensity = night ? 22 : 0));
         balloonMats.forEach((m) => (m.emissiveIntensity = night ? 0.18 : 0));
         confMat.opacity = night ? 0.75 : 0.9;
+        snowMat.emissiveIntensity = night ? 0.35 : 0.12;
+        snowTarget = document.documentElement.getAttribute("data-snow") === "on" ? 1 : 0;
     }
     const mo = new MutationObserver(applyTheme);
-    mo.observe(document.documentElement, { attributes: true, attributeFilter: ["data-party"] });
+    mo.observe(document.documentElement, { attributes: true, attributeFilter: ["data-party", "data-snow"] });
     applyTheme();
 
     /* ---------- Interaction ---------- */
@@ -184,6 +235,33 @@ export function initScene(container: HTMLElement, opts: SceneOptions = {}) {
     const ndc = new THREE.Vector2();
     const pointer = { x: 0, y: 0, tx: 0, ty: 0 };
     let lidAnim = 0;
+    let giftShake = 0, spillClock = 2, snowLite = false;
+    const tmpV = new THREE.Vector3();
+    const toClient = (obj: THREE.Object3D, x: number, y: number, z: number) => {
+        tmpV.set(x, y, z);
+        obj.localToWorld(tmpV);
+        tmpV.project(camera);
+        const r = renderer.domElement.getBoundingClientRect();
+        return { x: r.left + ((tmpV.x + 1) / 2) * r.width, y: r.top + ((1 - tmpV.y) / 2) * r.height };
+    };
+    const spill = (x: number, y: number, halfW: number, n: number, soft = false) => {
+        window.dispatchEvent(new CustomEvent(SNOW_SPILL_EVENT, { detail: { x, y, halfW, n, soft } satisfies SnowSpill }));
+    };
+    // Knock the snow cap off a balloon: drop it as falling snow, then it piles up again
+    const knockBalloon = (b: BalloonRec, amount = 34) => {
+        if (b.snow < 0.3 || b.shake > 0 || !b.g.visible) return;
+        const top = toClient(b.g, 0, 1.0, 0);
+        const side = toClient(b.g, 0.62, 0.82, 0);
+        spill(top.x, top.y + 4, Math.max(8, Math.abs(side.x - top.x)), Math.round(8 + amount * b.snow));
+        b.shake = 1.4;
+    };
+    const knockGift = () => {
+        if (giftSnow < 0.3 || giftShake > 0) return;
+        const c = toClient(lid, 0, 0.32, 0);
+        const e = toClient(lid, 0.85, 0.32, 0);
+        spill(c.x, c.y, Math.max(20, Math.abs(e.x - c.x)), Math.round(14 + 40 * giftSnow));
+        giftShake = 1.4;
+    };
     const hit = (e: PointerEvent) => {
         const r = renderer.domElement.getBoundingClientRect();
         ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
@@ -194,32 +272,44 @@ export function initScene(container: HTMLElement, opts: SceneOptions = {}) {
         const r = renderer.domElement.getBoundingClientRect();
         pointer.tx = ((e.clientX - r.left) / r.width) * 2 - 1;
         pointer.ty = ((e.clientY - r.top) / r.height) * 2 - 1;
-        if (e.pointerType === "mouse") renderer.domElement.style.cursor = hit(e) ? "pointer" : "";
+        if (e.pointerType === "mouse") {
+            const h = hit(e);
+            renderer.domElement.style.cursor = h ? "pointer" : "";
+            if (h && snowTarget) {
+                if (h.object.userData.gift) knockGift();
+                else {
+                    const rec = balloons.find((b) => b.g === h.object.userData.balloon);
+                    if (rec && !rec.popped) knockBalloon(rec);
+                }
+            }
+        }
     };
     const onDown = (e: PointerEvent) => {
         const h = hit(e);
         if (!h) return;
         if (h.object.userData.gift) {
+            knockGift();
             if (lidAnim <= 0) { lidAnim = 1; opts.onGift?.(e.clientX, e.clientY); }
             return;
         }
         const rec = balloons.find((b) => b.g === h.object.userData.balloon);
-        if (rec && !rec.popped) { rec.popped = true; rec.t = 0; opts.onPop?.(e.clientX, e.clientY); }
+        if (rec && !rec.popped) { knockBalloon(rec, 20); rec.popped = true; rec.t = 0; opts.onPop?.(e.clientX, e.clientY); }
     };
     container.addEventListener("pointermove", onMove, { passive: true });
     container.addEventListener("pointerdown", onDown);
 
     /* ---------- Loop: pause when hidden + adaptive quality ---------- */
-    let running = true, visible = true, raf = 0, last = performance.now(), elapsed = 0;
+    let running = true, visible = true, raf = 0, last = performance.now(), elapsed = 0, ready = false;
     const frameTimes: number[] = [];
     const io = new IntersectionObserver(([en]) => { visible = en.isIntersecting; if (visible) kick(); }, { threshold: 0.01 });
     io.observe(container);
     const onVis = () => { if (!document.hidden) kick(); };
     document.addEventListener("visibilitychange", onVis);
 
-    function kick() { if (!raf && running && visible && !document.hidden) { last = performance.now(); raf = requestAnimationFrame(tick); } }
+    function kick() { if (!raf && running && ready && visible && !document.hidden) { last = performance.now(); raf = requestAnimationFrame(tick); } }
 
     function governor(dt: number) {
+        if (elapsed < 2.5) return; // ignore the warm-up hitch (GPU uploads) so a fast laptop never gets downgraded
         frameTimes.push(dt);
         if (frameTimes.length < 90) return;
         const avg = frameTimes.reduce((a, b) => a + b, 0) / frameTimes.length;
@@ -227,6 +317,7 @@ export function initScene(container: HTMLElement, opts: SceneOptions = {}) {
         if (avg <= 24) return;
         if (dpr > 1) { dpr = Math.max(1, dpr - 0.35); renderer.setPixelRatio(dpr); layout(); }
         else if (confetti.count > 30) { confetti.count = 30; free.forEach((f, i) => (f.g.visible = !portrait && i < 2)); }
+        else if (snowTarget && !snowLite) { snowLite = true; window.dispatchEvent(new CustomEvent(SNOW_LITE_EVENT)); } // lighten snow before giving up 3D
         else opts.onTooSlow?.();
     }
 
@@ -244,6 +335,28 @@ export function initScene(container: HTMLElement, opts: SceneOptions = {}) {
         camera.lookAt(0, 0, 0);
 
         gift.rotation.y = -0.5 + Math.sin(elapsed * 0.6) * 0.18;
+        // Full caps shed a little snow on their own every couple of seconds
+        if (snowTarget) {
+            spillClock -= s;
+            if (spillClock <= 0) {
+                spillClock = 0.8 + Math.random() * 1.6;
+                const full = balloons.filter((b) => !b.popped && b.g.visible && b.snow > 0.9);
+                const b = full[Math.floor(Math.random() * full.length)];
+                if (b) {
+                    const side = Math.random() < 0.5 ? -1 : 1;
+                    const p = toClient(b.g, side * 0.6, 0.78, 0.15);
+                    spill(p.x, p.y, 3, 2 + Math.floor(Math.random() * 4), true);
+                } else if (giftSnow > 0.9 && Math.random() < 0.5) {
+                    const p = toClient(lid, (Math.random() < 0.5 ? -1 : 1) * 0.88, 0.25, 0.4);
+                    spill(p.x, p.y, 4, 3 + Math.floor(Math.random() * 3), true);
+                }
+            }
+        }
+        if (giftShake > 0) { giftShake -= s; giftSnow = Math.max(0, giftSnow - s * 6); }
+        else if (snowTarget > giftSnow) giftSnow = Math.min(1, giftSnow + s / 9);
+        else if (snowTarget < giftSnow) giftSnow = Math.max(0, giftSnow - s * 1.5);
+        lidSnow.visible = giftSnow > 0.01;
+        if (lidSnow.visible) lidSnow.position.y = 0.17 - 0.1 + 0.15 * (1 - Math.pow(1 - giftSnow, 2));
         if (lidAnim > 0) {
             lidAnim = Math.max(0, lidAnim - s * 0.7);
             const k = Math.sin((1 - lidAnim) * Math.PI);
@@ -254,6 +367,7 @@ export function initScene(container: HTMLElement, opts: SceneOptions = {}) {
 
         for (const b of balloons) {
             if (b.popped) {
+                b.snow = 0; b.shake = 0; b.cap.visible = false; b.cap.scale.setScalar(CAP_MIN);
                 b.t += s;
                 if (b.t < 0.12) b.g.scale.setScalar(b.scale * (1 + b.t * 4));
                 else if (b.t < 0.2) b.g.scale.setScalar(b.scale * Math.max(0.001, (0.2 - b.t) * 15));
@@ -269,6 +383,12 @@ export function initScene(container: HTMLElement, opts: SceneOptions = {}) {
                 if (k === 1) delete b.respawn;
             }
             const bob = Math.sin(elapsed * 1.1 + b.phase) * 0.18;
+            // Snow piles up slowly (~9s), gets knocked off on hover, melts quickly when turned off
+            if (b.shake > 0) { b.shake -= s; b.snow = Math.max(0, b.snow - s * 6); }
+            else if (snowTarget > b.snow) b.snow = Math.min(1, b.snow + s / (8 + b.phase % 3));
+            else if (snowTarget < b.snow) b.snow = Math.max(0, b.snow - s * 1.5);
+            b.cap.visible = b.snow > 0.01;
+            if (b.cap.visible) b.cap.scale.setScalar(CAP_MIN + (1 - CAP_MIN) * (1 - Math.pow(1 - b.snow, 2)));
             if (b.inCluster) {
                 b.g.position.set(b.home.x + Math.sin(elapsed * 0.7 + b.phase) * 0.12, b.home.y + bob, b.home.z);
                 b.g.rotation.z = Math.sin(elapsed * 0.8 + b.phase) * 0.08;
@@ -294,7 +414,19 @@ export function initScene(container: HTMLElement, opts: SceneOptions = {}) {
         renderer.render(scene, camera);
         raf = requestAnimationFrame(tick);
     }
-    kick();
+    // Compile all shaders in the background first (no frozen page while the GPU compiles), draw one frame,
+    // and only then reveal the canvas, so the swap from the CSS gift to the 3D scene is a smooth cross-fade.
+    const warmUp = async () => {
+        try { await renderer.compileAsync(scene, camera); } catch { /* fall back to compiling on first draw */ }
+        if (!running) return;
+        await new Promise<void>((r) => requestAnimationFrame(() => r()));
+        if (!running) return;
+        renderer.render(scene, camera);
+        ready = true;
+        kick();
+        requestAnimationFrame(() => { if (running) opts.onReady?.(); });
+    };
+    void warmUp();
 
     return {
         dispose() {
@@ -305,7 +437,7 @@ export function initScene(container: HTMLElement, opts: SceneOptions = {}) {
             container.removeEventListener("pointermove", onMove);
             container.removeEventListener("pointerdown", onDown);
             scene.traverse((o) => { const m = o as THREE.Mesh; if (m.geometry) m.geometry.dispose(); });
-            [...balloonMats, stringMat, boxMat, ribbonMat, confMat].forEach((m) => m.dispose());
+            [...balloonMats, stringMat, boxMat, ribbonMat, confMat, snowMat].forEach((m) => m.dispose());
             renderer.dispose();
             renderer.domElement.remove();
         },

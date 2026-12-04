@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Script from "next/script";
 import { Geist, Geist_Mono, Baloo_2, Nunito } from "next/font/google";
 import { THEME_INIT_SCRIPT } from "@/components/party/themeScript";
 import "./globals.css";
@@ -15,17 +16,22 @@ import { GiveawayEntryPopup } from "@/components/giveaway/GiveawayEntryPopup";
 const geistSans = Geist({
   variable: "--font-geist-sans",
   subsets: ["latin"],
+  // Only the classic pages (wish viewer, classic wizard) use Geist: don't preload it on every page
+  preload: false,
 });
 
 const geistMono = Geist_Mono({
   variable: "--font-geist-mono",
   subsets: ["latin"],
+  preload: false,
 });
 
 // "Joyful Party" design fonts: Baloo 2 (playful display, supports Hindi/Devanagari) + Nunito (soft body text)
+// `subsets` only decides what is PRELOADED. The Devanagari face is still declared (next/font keeps every
+// Google @font-face) and downloads automatically only when Hindi text is on screen, instead of 113 KB on every visit.
 const baloo = Baloo_2({
   variable: "--font-baloo",
-  subsets: ["latin", "devanagari"],
+  subsets: ["latin"],
   weight: ["600", "700", "800"],
   display: "swap",
 });
@@ -87,7 +93,7 @@ export default function RootLayout({
       <head>
         {/* Day Party / Night Party: set before first paint to avoid a theme flash */}
         <script suppressHydrationWarning dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
-        <script async src="https://www.googletagmanager.com/gtm.js?id=GTM-NB4BVN3F" />
+        {/* GTM queue is created right away (no events lost); the 180 KB gtm.js itself loads after the page (see <Script> in body) */}
         <script
           suppressHydrationWarning
           dangerouslySetInnerHTML={{
@@ -160,6 +166,7 @@ gtag('js', new Date());`,
             <SiteTracker />
           </SiteLanguageProvider>
         </ThemeProvider>
+        <Script id="gtm-js" src="https://www.googletagmanager.com/gtm.js?id=GTM-NB4BVN3F" strategy="lazyOnload" />
       </body>
     </html>
   );

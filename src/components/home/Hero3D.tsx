@@ -44,14 +44,20 @@ export function Hero3D({ tier, onHint, labels }: {
                         onTooSlow: () => { // adaptive fallback to CSS 3D
                             api?.dispose(); api = null; setHas3d(false); lowerTier("mid");
                         },
+                        // Reveal only after shaders are compiled + first frame drawn (smooth cross-fade)
+                        onReady: () => { if (!cancelled) setHas3d(true); },
                     });
-                    setHas3d(true);
                 })
                 .catch(() => { /* WebGL/chunk failed: CSS 3D stays visible */ });
         };
 
         const w = window as Window & { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number };
-        const start = () => (w.requestIdleCallback ? w.requestIdleCallback(load, { timeout: 1500 }) : window.setTimeout(load, 300));
+        // Phones / touch devices: give the page ~1.5s after load to settle before pulling in three.js
+        const touch = window.matchMedia("(pointer: coarse)").matches;
+        const start = () => {
+            const go = () => (w.requestIdleCallback ? w.requestIdleCallback(load, { timeout: 1500 }) : window.setTimeout(load, 300));
+            if (touch) window.setTimeout(go, 1500); else go();
+        };
         if (document.readyState === "complete") start(); else window.addEventListener("load", start, { once: true });
 
         return () => { cancelled = true; window.removeEventListener("load", start); api?.dispose(); };

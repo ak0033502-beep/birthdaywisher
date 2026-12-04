@@ -15,10 +15,8 @@ const THEME_KEY = "birthdaywisher_theme";
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
     const [theme, setTheme] = useState<Theme>("dark");
-    const [mounted, setMounted] = useState(false);
 
     useEffect(() => {
-        setMounted(true);
         try {
             const saved = localStorage.getItem(THEME_KEY) as Theme;
             if (saved === "light" || saved === "dark") {
@@ -43,11 +41,8 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
         });
     }, []);
 
-    // Prevent flash of wrong theme
-    if (!mounted) {
-        return <>{children}</>;
-    }
-
+    // Always render the Provider: switching from a bare fragment to a Provider after mount made React
+    // throw away and rebuild the WHOLE page once on every load (slow LCP + double effects).
     return (
         <ThemeContext.Provider value={{ theme, toggleTheme }}>
             {children}
