@@ -165,6 +165,13 @@ ins.adsbygoogle,
   overflow-x: hidden;
 }
 
+/* Collapse unfilled AdSense slots cleanly so no blank box shows when adblocked or no-fill */
+ins.adsbygoogle[data-ad-status="unfilled"],
+aside.bw-ad-slot:has(ins.adsbygoogle[data-ad-status="unfilled"]) {
+  display: none !important;
+  margin: 0 !important;
+}
+
 /* Hard guarantee: NEVER display any Google Auto-Ads banner/anchor/vignette on /create or /wish/* */
 html[data-ad-free="1"] ins.adsbygoogle,
 html[data-ad-free="1"] .google-auto-placed,

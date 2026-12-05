@@ -5,8 +5,8 @@ import { usePathname } from "next/navigation";
 
 const ADSENSE_CLIENT = "ca-pub-6302942607473891";
 
-// Routes that must stay 100% ad-free (creating a wish, opening a wish, admin, creator dashboard)
-export const NO_ADS_PREFIX = /^\/(wish|w|create|admin|dashboard|my-wishes|dev)(\/|$)/;
+// Routes that must stay 100% ad-free (creating a wish, opening a wish, admin, dev)
+export const NO_ADS_PREFIX = /^\/(wish|w|create|admin|dev)(\/|$)/;
 
 function purgeAutoAdsFromDom() {
     const selectors = [
@@ -17,7 +17,6 @@ function purgeAutoAdsFromDom() {
         'iframe[id^="google_esf"]',
     ];
     document.querySelectorAll(selectors.join(",")).forEach((el) => {
-        // Only remove Google Auto-Ads containers outside explicit <AdUnit> wrappers, or hide all on ad-free routes
         el.remove();
     });
     // Ensure Google Vignette / modal scroll-lock never traps body scroll on /create or /wish
@@ -28,9 +27,10 @@ function purgeAutoAdsFromDom() {
 }
 
 /**
- * Loads Google AdSense on public content pages (/, /blog/*, /games/*, /use-cases/*, /anniversary, etc.)
- * and strictly blocks/purges Auto-Ads on /create, /wish/*, /w/*, /admin, and /dashboard —
- * even across client-side SPA navigations (e.g. clicking "/" → "/create").
+ * Loads Google AdSense fast (250ms) on content & creator-tracker pages
+ * (/blog/*, /use-cases/*, /games/*, /anniversary, /my-wishes, /dashboard/*),
+ * keeps an idle defer on "/" so 3D balloons start smoothly, and strictly blocks/purges
+ * all ads on /create, /wish/*, /w/*, and /admin.
  */
 export function AdSenseLoader() {
     const pathname = usePathname() || "";
@@ -42,7 +42,6 @@ export function AdSenseLoader() {
         if (isAdFree) {
             document.documentElement.setAttribute("data-ad-free", "1");
             purgeAutoAdsFromDom();
-            // Watch briefly in case an already-loaded Auto-Ads script attempts a delayed injection after SPA pushState
             const mo = new MutationObserver(() => {
                 if (document.querySelector(".google-auto-placed, ins.adsbygoogle")) {
                     purgeAutoAdsFromDom();
@@ -71,26 +70,36 @@ export function AdSenseLoader() {
             document.head.appendChild(s);
         };
 
-        const schedule = () => {
+        // Fast-load (250ms) on content/SEO/tracker pages so readers don't scroll past before ads render;
+        // keep idle defer on "/" so the 3D hero scene compiles at full frame rate first.
+        if (pathname !== "/") {
+            timer = setTimeout(inject, 250);
+            return () => {
+                cancelled = true;
+                if (timer) clearTimeout(timer);
+            };
+        }
+
+        const scheduleHome = () => {
             const ric = (window as Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback;
             if (typeof ric === "function") {
                 ric(() => {
-                    timer = setTimeout(inject, 600);
-                }, { timeout: 2500 });
+                    timer = setTimeout(inject, 400);
+                }, { timeout: 1800 });
             } else {
-                timer = setTimeout(inject, 2200);
+                timer = setTimeout(inject, 1500);
             }
         };
 
         if (document.readyState === "complete") {
-            schedule();
+            scheduleHome();
         } else {
-            window.addEventListener("load", schedule, { once: true });
+            window.addEventListener("load", scheduleHome, { once: true });
         }
 
         return () => {
             cancelled = true;
-            window.removeEventListener("load", schedule);
+            window.removeEventListener("load", scheduleHome);
             if (timer) clearTimeout(timer);
         };
     }, [pathname]);

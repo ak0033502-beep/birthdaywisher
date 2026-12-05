@@ -7,6 +7,7 @@ import { Bunting } from "@/components/party/Decor";
 import { PartyFooter } from "@/components/party/PartyFooter";
 import { BLOCKS } from "@/blocks/registry";
 import { KeepAliveCard } from "@/components/vault/KeepAliveCard";
+import { AdUnit } from "@/components/seo/AdUnit";
 
 interface AnalyticsData {
     wishId: string;
@@ -346,6 +347,8 @@ export default function DashboardPage({ params }: { params: Promise<{ id: string
                         Created {new Date(analytics.createdAt).toLocaleString()}
                         {analytics.openedAt ? ` · First opened ${new Date(analytics.openedAt).toLocaleString()}` : ""}
                     </p>
+
+                    <AdUnit layout="in-article" />
 
                     <div className="bw-card bw-cta-card">
                         <div className="e" aria-hidden="true">🎂</div>

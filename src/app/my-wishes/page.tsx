@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { Bunting } from "@/components/party/Decor";
 import { PartyFooter } from "@/components/party/PartyFooter";
+import { AdUnit } from "@/components/seo/AdUnit";
 import { BLOCKS } from "@/blocks/registry";
 import {
     CREATOR_WISHES_EVENT,
@@ -351,6 +352,8 @@ export default function MyWishesPage() {
                             })}
                         </div>
                     )}
+
+                    <AdUnit layout="in-article" />
                 </div>
             </main>
 

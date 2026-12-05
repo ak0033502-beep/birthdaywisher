@@ -2,6 +2,7 @@ import { Metadata } from "next";
 import Link from "next/link";
 import { Heart, Zap } from "lucide-react";
 import { PartyPage, PageHero, Prose, CtaCard } from "@/components/party/PartyPage";
+import { AdUnit } from "@/components/seo/AdUnit";
 import { notFound } from "next/navigation";
 import { SITE_URL, toIsoDate } from "@/lib/site";
 import { safeJsonLd } from "@/components/seo/JsonLd";
@@ -935,6 +936,8 @@ export default async function BlogPost({ params }: { params: Promise<{ slug: str
                     <div className="bw-card bw-paper">
                         <Prose legacy>{post.content}</Prose>
                     </div>
+
+                    <AdUnit layout="in-article" />
 
                     {post.faq && post.faq.length > 0 && (
                         <>

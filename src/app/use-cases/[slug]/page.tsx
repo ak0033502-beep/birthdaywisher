@@ -4,6 +4,7 @@ import { absUrl } from "@/lib/site";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { PartyPage, Prose, CtaCard } from "@/components/party/PartyPage";
+import { AdUnit } from "@/components/seo/AdUnit";
 import { Bunting } from "@/components/party/Decor";
 
 interface UseCaseEntry {
@@ -632,6 +633,8 @@ export default async function UseCasePage({ params }: { params: Promise<{ slug: 
                             ))}
                         </Prose>
                     </div>
+
+                    <AdUnit layout="in-article" />
 
                     {/* Visible FAQ Accordion matching FAQPage JSON-LD */}
                     <div style={{ maxWidth: 860, margin: "44px auto 0" }}>
