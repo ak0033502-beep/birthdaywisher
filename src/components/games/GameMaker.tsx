@@ -16,7 +16,6 @@ import { newDraft, defaultOrder } from "@/components/wizard2/draft";
 import { GameConfigEditor, GAME_LIBRARY } from "@/components/wizard2/gameEditors";
 import { ReviewPrompt, shouldAskReview } from "@/components/review/ReviewPrompt";
 import { KeepAliveCard } from "@/components/vault/KeepAliveCard";
-import { GiveawayCreatorCard } from "@/components/giveaway/GiveawayPromoCard";
 import { saveCreatorWish } from "@/lib/creatorWishes";
 import { track } from "@/lib/track";
 
@@ -192,7 +191,6 @@ export function GameMaker({ game, slug }: { game: GameType; slug: string }) {
                             <Link className="bw-btn bw-btn-ghost bw-btn-sm" href={`/dashboard/${createdId}`}>📊 Track Reactions</Link>
                         </div>
                         <KeepAliveCard wishId={createdId} surface="game_finish" variant="party" />
-                        <GiveawayCreatorCard surface="game_finish" />
                     </>
                 )}
                 {!open && <p className="wz2-sub">Tap the gift to get your link</p>}

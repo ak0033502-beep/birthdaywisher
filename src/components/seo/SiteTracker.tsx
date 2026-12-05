@@ -87,7 +87,7 @@ export function SiteTracker() {
             const a = (e.target as HTMLElement | null)?.closest?.("a[href]") as HTMLAnchorElement | null;
             if (!a) return;
             const href = a.getAttribute("href") || "";
-            if (!/^\/(create|anniversary|birthday-wishes-game|games\/|giveaway|dashboard\/|my-wishes)/.test(href) || location.pathname.startsWith("/admin")) return;
+            if (!/^\/(create|anniversary|birthday-wishes-game|games\/|dashboard\/|my-wishes)/.test(href) || location.pathname.startsWith("/admin")) return;
             track("cta_click", { to: href.split("?")[0].slice(0, 60), label: (a.textContent || "").trim().slice(0, 50) });
         };
         document.addEventListener("click", onClick, { capture: true });

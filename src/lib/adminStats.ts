@@ -1339,8 +1339,6 @@ function humanLiveEvent(name: string, path: string, props: Record<string, unknow
             return { icon: "✅", text: "Watched Full Video Ad (+5 AI)" };
         case "vault_claim":
             return { icon: "🛡️", text: "Claimed Memory Vault spot" };
-        case "giveaway_submit":
-            return { icon: "🎁", text: "Submitted ReelFest entry" };
         case "cta_click":
             return { icon: "👆", text: `Clicked CTA on ${path || "/"}` };
         default:
@@ -1371,7 +1369,7 @@ export async function getLivePulseAndHealth() {
                 SELECT ts, name, COALESCE(path, '/') AS path, COALESCE(device, 'mobile') AS device,
                        COALESCE(country, 'IN') AS country, COALESCE(src, 'direct') AS src, props
                 FROM site_events
-                WHERE name IN ('page_view','cta_click','wizard_open','wizard_create_ok','share_whatsapp','share_copy','wish_open','wish_finale','wish_make_own','cuppy_ai_gen','cuppy_reward_watch','cuppy_reward_granted','vault_claim','giveaway_submit')
+                WHERE name IN ('page_view','cta_click','wizard_open','wizard_create_ok','share_whatsapp','share_copy','wish_open','wish_finale','wish_make_own','cuppy_ai_gen','cuppy_reward_watch','cuppy_reward_granted','vault_claim')
                 ORDER BY ts DESC
                 LIMIT 10
             `,
@@ -1728,7 +1726,7 @@ export async function getBehaviorExplorer(periodArg: AdminPeriodArg) {
                             WHEN path LIKE '/create%' OR path LIKE '/anniversary%' THEN 'Create Wizard'
                             WHEN path LIKE '/wish/%' OR path LIKE '/w/%' THEN 'Opened a Wish Link'
                             WHEN path LIKE '/blog%' THEN 'Blog Articles'
-                            WHEN path LIKE '/giveaway%' OR path LIKE '/games%' OR path LIKE '/birthday-wishes-game%' THEN 'Games & ReelFest'
+                            WHEN path LIKE '/games%' OR path LIKE '/birthday-wishes-game%' THEN 'Games'
                             ELSE 'Other Pages'
                         END AS key,
                         COUNT(*)::int AS n

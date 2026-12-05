@@ -131,7 +131,6 @@ html[data-party="night"] .party,
 .bw-logo b { color: var(--p-pink); font-weight: 800; }
 .bw-nav-links { display: flex; align-items: center; gap: 24px; font-weight: 700; font-size: 15px; color: var(--p-muted); white-space: nowrap; }
 .bw-nav-links a:hover { color: var(--p-pink); }
-.bw-nav-fest { color: var(--p-pink); font-weight: 800; }
 .bw-nav-mywish { padding: 5px 12px; border-radius: 999px; font-size: 13.5px; font-weight: 800; color: var(--p-grape); background: color-mix(in srgb, var(--p-grape) 10%, var(--p-surface)); border: 1.5px solid color-mix(in srgb, var(--p-grape) 28%, var(--p-line)); }
 .bw-nav-mywish:hover { border-color: var(--p-pink); color: var(--p-pink); }
 .bw-nav-right { display: flex; gap: 8px; align-items: center; flex-shrink: 0; }

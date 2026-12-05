@@ -67,9 +67,6 @@ export function PartyNavbar() {
                 <nav className="bw-nav-links" aria-label="Main">
                     <Link href="/birthday-wishes-game">Games</Link>
                     <Link href="/anniversary">{s.anniversary}</Link>
-                    <Link href="/giveaway" className="bw-nav-fest">
-                        🎁 ReelFest
-                    </Link>
                     {wishCount > 0 && (
                         <Link href={trackHref} className="bw-nav-mywish">
                             📊 My Wish{wishCount > 1 ? ` (${wishCount})` : ""}
@@ -146,10 +143,6 @@ export function PartyNavbar() {
                                             <Link href="/anniversary" className="bw-more-item">
                                                 <span>💍</span>
                                                 <span>{s.anniversary}</span>
-                                            </Link>
-                                            <Link href="/giveaway" className="bw-more-item">
-                                                <span>🎁</span>
-                                                <span style={{ color: "var(--p-pink)", fontWeight: 800 }}>ReelFest Giveaway</span>
                                             </Link>
                                             <div className="bw-more-sep" />
                                         </div>

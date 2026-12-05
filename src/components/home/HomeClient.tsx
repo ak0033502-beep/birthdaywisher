@@ -13,7 +13,6 @@ import { burst, useReveal, useTier, useTiltAndMagnet, type Tier } from "@/compon
 import { Hero3D } from "./Hero3D";
 import { SnowLayer } from "./SnowLayer";
 import { PartyFooter } from "@/components/party/PartyFooter";
-import { GiveawayHeroPill } from "@/components/giveaway/GiveawayPromoCard";
 import { getHomeStrings, HOME_FAQ_EN, type HomeStrings } from "./homeStrings";
 import { CREATOR_WISHES_EVENT, getSavedCreatorWishes, type SavedCreatorWish } from "@/lib/creatorWishes";
 
@@ -153,7 +152,6 @@ export function HomeClient({ initialReviews }: { initialReviews?: PublicReviewsS
         <Hero3D tier={tier} onHint={onHint} labels={{ popMsgs: h.popMsgs, giftMsg: h.giftMsg, giftLabel: "Open the gift" }} />
         <div className="bw-container bw-hero-grid">
           <div>
-            <GiveawayHeroPill />
             <span className="bw-eyebrow">{h.eyebrow}</span>
             <h1>
               {s.heroTitle1} <span className="bw-hl">{s.heroTitle2}</span> <span aria-hidden="true">🎮🎂</span>

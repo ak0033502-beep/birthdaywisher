@@ -16,7 +16,7 @@ import {
     sessionCookie,
     verifyOtpHash,
 } from "@/lib/adminAuth";
-import { sendResendEmail } from "@/lib/giveawayEmail";
+import { sendResendEmail } from "@/lib/email";
 import { getTrustedIp, hashIp, isSameOriginRequest } from "@/lib/security";
 
 export const dynamic = "force-dynamic";
