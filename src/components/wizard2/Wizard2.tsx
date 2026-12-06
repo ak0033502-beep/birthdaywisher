@@ -304,28 +304,74 @@ export function Wizard2() {
             <div className="wz2-body" style={step.id === "start" || step.id === "finish" ? { gridTemplateColumns: "1fr" } : undefined}>
                 <main className="wz2-main">
                     <div key={step.id} className={`wz2-step enter-${dir}`}>
-                        {!cuppyHidden && (
-                            <Cuppy
-                                text={step.id === "review" && autoBuiltBanner ? autoBuiltBanner : cuppyLine}
-                                mascot={settings.mascot}
-                                happyKey={happy}
-                                onHide={() => setCuppyHidden(true)}
-                                chatCtx={{
-                                    name,
-                                    relationship: d.recipient.relationship,
-                                    vibe: d.recipient.vibe,
-                                    wishType: d.wishType,
-                                    stepId: step.id,
-                                    storyMemory,
-                                    allowAsk: cuppyStatus.enabled,
-                                    allowNoFilter: cuppyStatus.allowNoFilter,
-                                    rewardedEnabled: cuppyStatus.rewardedEnabled,
-                                    freeClicksLimit: cuppyStatus.freeClicksLimit,
-                                    rewardedBonusClicks: cuppyStatus.rewardedBonusClicks,
-                                    rewardedAdUnit: cuppyStatus.rewardedAdUnit,
-                                }}
-                            />
-                        )}
+                        {!cuppyHidden && (() => {
+                            const blk = step.block;
+                            let draftText = "";
+                            let applyLabel = "";
+                            let onApplyText: ((txt: string) => void) | undefined;
+                            if (blk === "message") {
+                                draftText = getConfig(d, "message").text;
+                                applyLabel = "Message";
+                                onApplyText = (txt) => { setConfig("message", { ...getConfig(d, "message"), text: txt.slice(0, 800) }); react(); setAiUsed("assist"); };
+                            } else if (blk === "memory") {
+                                draftText = getConfig(d, "memory").text;
+                                applyLabel = "Memory";
+                                onApplyText = (txt) => { setConfig("memory", { ...getConfig(d, "memory"), text: txt.slice(0, 600) }); react(); setAiUsed("assist"); };
+                            } else if (blk === "gratitude") {
+                                draftText = getConfig(d, "gratitude").text;
+                                applyLabel = "Thank-You";
+                                onApplyText = (txt) => { setConfig("gratitude", { ...getConfig(d, "gratitude"), text: txt.slice(0, 500) }); react(); setAiUsed("assist"); };
+                            } else if (blk === "promise") {
+                                draftText = getConfig(d, "promise").text;
+                                applyLabel = "Promise";
+                                onApplyText = (txt) => { setConfig("promise", { ...getConfig(d, "promise"), text: txt.slice(0, 220) }); react(); setAiUsed("assist"); };
+                            } else if (blk === "award") {
+                                draftText = getConfig(d, "award").title;
+                                applyLabel = "Award";
+                                onApplyText = (txt) => { setConfig("award", { ...getConfig(d, "award"), title: txt.slice(0, 80) }); react(); setAiUsed("assist"); };
+                            } else if (blk === "quirks") {
+                                draftText = getConfig(d, "quirks").items.join(", ");
+                                applyLabel = "Quirks";
+                                onApplyText = (txt) => {
+                                    const cur = getConfig(d, "quirks").items;
+                                    const clean = txt.slice(0, 55);
+                                    if (!cur.includes(clean) && cur.length < 8) {
+                                        setConfig("quirks", { items: [...cur, clean] });
+                                        react();
+                                        setAiUsed("assist");
+                                    }
+                                };
+                            } else if (step.id === "link") {
+                                draftText = d.previewText;
+                                applyLabel = "WhatsApp line";
+                                onApplyText = (txt) => { patch({ previewText: txt.slice(0, 120) }); react(); setAiUsed("assist"); };
+                            }
+                            return (
+                                <Cuppy
+                                    text={step.id === "review" && autoBuiltBanner ? autoBuiltBanner : cuppyLine}
+                                    mascot={settings.mascot}
+                                    happyKey={happy}
+                                    onHide={() => setCuppyHidden(true)}
+                                    chatCtx={{
+                                        name,
+                                        relationship: d.recipient.relationship,
+                                        vibe: d.recipient.vibe,
+                                        wishType: d.wishType,
+                                        stepId: step.id,
+                                        storyMemory,
+                                        draftText,
+                                        applyLabel,
+                                        onApplyText,
+                                        allowAsk: cuppyStatus.enabled,
+                                        allowNoFilter: cuppyStatus.allowNoFilter,
+                                        rewardedEnabled: cuppyStatus.rewardedEnabled,
+                                        freeClicksLimit: cuppyStatus.freeClicksLimit,
+                                        rewardedBonusClicks: cuppyStatus.rewardedBonusClicks,
+                                        rewardedAdUnit: cuppyStatus.rewardedAdUnit,
+                                    }}
+                                />
+                            );
+                        })()}
                         {renderStep()}
                         {nudge && <div className="wz2-error" role="alert">{nudge}</div>}
                         {step.chapter >= 0 && step.id !== "finish" && <PowerMeter {...power} />}

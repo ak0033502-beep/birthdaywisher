@@ -7,6 +7,7 @@ import {
     parseAutoBuildOutput,
     parseCuppyOutput,
     resolveEffectiveTone,
+    resolveEngineOrderForTask,
     sanitizeText,
 } from "./cuppyAi";
 
@@ -132,6 +133,46 @@ describe("cuppyAi", () => {
         const memForMemory = buildStoryMemory(d, "memory");
         expect(memForMemory).not.toContain("Manali bus ride");
         expect(memForMemory).toContain("Steals hoodies");
+    });
+
+    it("routes deep creative tasks to 120B first and fast micro-cards to flash-lite first in auto mode", () => {
+        expect(resolveEngineOrderForTask("message", "auto")[0]).toBe("groq-gpt-oss-120b");
+        expect(resolveEngineOrderForTask("memory", "auto")[0]).toBe("groq-gpt-oss-120b");
+        expect(resolveEngineOrderForTask("chat", "auto")[0]).toBe("groq-gpt-oss-120b");
+        expect(resolveEngineOrderForTask("autobuild", "auto")[0]).toBe("groq-gpt-oss-120b");
+
+        expect(resolveEngineOrderForTask("quirks", "auto")[0]).toBe("gemini-3.5-flash-lite");
+        expect(resolveEngineOrderForTask("award", "auto")[0]).toBe("gemini-3.5-flash-lite");
+        expect(resolveEngineOrderForTask("whatsapp", "auto")[0]).toBe("gemini-3.5-flash-lite");
+
+        expect(resolveEngineOrderForTask("message", "gemini")[0]).toBe("gemini-3.5-flash-lite");
+        expect(resolveEngineOrderForTask("quirks", "groq")[0]).toBe("groq-gpt-oss-120b");
+    });
+
+    it("extracts applyText from Ask Cuppy co-director chat JSON while stripping banned emojis", () => {
+        const raw = `{"items":[{"text":"Made it sharper and funnier for Aman! 🧁","applyText":"Abe Aman, 22 ka ho gaya par Goa plan abhi bhi pending hai \u2728😂🎂"}]}`;
+        const parsed = parseCuppyOutput(raw, "chat");
+        expect(parsed).toHaveLength(1);
+        expect(parsed[0].text).toBe("Made it sharper and funnier for Aman! 🧁");
+        expect(parsed[0].applyText).toBe("Abe Aman, 22 ka ho gaya par Goa plan abhi bhi pending hai 😂🎂");
+
+        // Conversational / generic question mode: preserves multi-line explanation and leaves applyText undefined
+        const convRaw = `{"items":[{"text":"Wish banane ke 3 simple steps hain:\\n1. Photos add karo\\n2. Blow the Candles game chuno\\n3. Voice note record karo! 🎂","applyText":""}]}`;
+        const conv = parseCuppyOutput(convRaw, "chat");
+        expect(conv).toHaveLength(1);
+        expect(conv[0].text).toContain("\n1. Photos add karo\n2. Blow the Candles");
+        expect(conv[0].applyText).toBeUndefined();
+
+        // Markdown asterisks (* bullets, **bold**, *italic*, ### headings) are converted into clean structured bullets with zero raw *
+        const mdRaw = `{"items":[{"text":"### Best Surprise Tips\\n* **Personal Joke:** Unka koi *funny* nickname daalo\\n* **Best Game:** \`Blow the Candles\` choose karo! ***","applyText":"*Happy Birthday* **Aman**! 🎂"}]}`;
+        const mdParsed = parseCuppyOutput(mdRaw, "chat");
+        expect(mdParsed).toHaveLength(1);
+        expect(mdParsed[0].text).not.toContain("*");
+        expect(mdParsed[0].text).not.toContain("#");
+        expect(mdParsed[0].text).not.toContain("`");
+        expect(mdParsed[0].text).toContain("• Personal Joke: Unka koi funny nickname daalo");
+        expect(mdParsed[0].text).toContain("• Best Game: Blow the Candles choose karo!");
+        expect(mdParsed[0].applyText).toBe("Happy Birthday Aman! 🎂");
     });
 
     it("provides curated local fallbacks for every task and unfiltered tones without banned emojis", () => {

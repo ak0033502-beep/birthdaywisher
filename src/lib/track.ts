@@ -53,6 +53,11 @@ function flush() {
     if (queue.length) flush();
 }
 
+export function getTrackingSid(): string | undefined {
+    if (!enabled()) return undefined;
+    return session().sid;
+}
+
 export function track(name: string, props?: Props, wishId?: string) {
     if (!enabled()) return;
     if (!bound) {

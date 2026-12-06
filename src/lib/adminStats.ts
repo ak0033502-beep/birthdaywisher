@@ -923,6 +923,90 @@ export async function getVaultAdminStats(periodArg: AdminPeriodArg) {
     };
 }
 
+export interface CuppyModelStatRow {
+    engineId: string;
+    apiProvider: "Groq Cloud API" | "Google Gemini API" | "Server RAM Cache" | "Local Fallback";
+    modelName: string;
+    roleHint: string;
+    todayCalls: number;
+    periodCalls: number;
+    failoverCalls: number;
+    medianMs: number;
+    lastUsedIso: string;
+}
+
+export interface CuppyRecentCallRow {
+    ts: string;
+    apiProvider: "Groq Cloud API" | "Google Gemini API" | "Server RAM Cache" | "Local Fallback";
+    engineId: string;
+    modelName: string;
+    task: string;
+    tone: string;
+    spice: string;
+    ms: number;
+    cached: boolean;
+    failover: boolean;
+}
+
+function describeCuppyEngine(engineRaw: string, cached = false): {
+    apiProvider: CuppyModelStatRow["apiProvider"];
+    modelName: string;
+    roleHint: string;
+} {
+    if (cached || engineRaw === "memory-cache") {
+        return {
+            apiProvider: "Server RAM Cache",
+            modelName: "5-Min RAM Cache (0 API calls)",
+            roleHint: "Instant repeat hit",
+        };
+    }
+    switch (engineRaw) {
+        case "groq-gpt-oss-120b":
+            return {
+                apiProvider: "Groq Cloud API",
+                modelName: "openai/gpt-oss-120b (120B)",
+                roleHint: "Primary: Message, Memory, Ask AI, AutoBuild (1,000/d free)",
+            };
+        case "gemini-3.5-flash-lite":
+            return {
+                apiProvider: "Google Gemini API",
+                modelName: "gemini-3.5-flash-lite",
+                roleHint: "Primary: Quirks, Award, Quiz, Promise, WhatsApp (~1,000+/d free)",
+            };
+        case "groq-qwen3.8-27b":
+            return {
+                apiProvider: "Groq Cloud API",
+                modelName: "qwen/qwen3.8-27b (27B)",
+                roleHint: "Fast Failover #1 (1,000/d free)",
+            };
+        case "gemini-flash-lite-latest":
+            return {
+                apiProvider: "Google Gemini API",
+                modelName: "gemini-flash-lite-latest",
+                roleHint: "Gemini Tail Failover",
+            };
+        case "groq-gpt-oss-20b":
+            return {
+                apiProvider: "Groq Cloud API",
+                modelName: "openai/gpt-oss-20b (20B)",
+                roleHint: "Groq Tail Failover (1,000/d free)",
+            };
+        case "cuppy-local":
+        case "cuppy-cozy-pause":
+            return {
+                apiProvider: "Local Fallback",
+                modelName: engineRaw,
+                roleHint: "Offline / Cozy Pause handpicked lines",
+            };
+        default:
+            return {
+                apiProvider: engineRaw.startsWith("groq") ? "Groq Cloud API" : "Google Gemini API",
+                modelName: engineRaw || "gemini-3.5-flash-lite",
+                roleHint: "Cloud AI model",
+            };
+    }
+}
+
 /* ======================= 11. Cuppy AI Command Center ======================= */
 export async function getCuppyAdminStats(periodArg: AdminPeriodArg) {
     const p = resolveAdminPeriod(periodArg);
@@ -941,6 +1025,8 @@ export async function getCuppyAdminStats(periodArg: AdminPeriodArg) {
         tones,
         tasks,
         engines,
+        modelRows,
+        recentRows,
         hours,
         rvList,
         rvAgg,
@@ -1164,6 +1250,50 @@ export async function getCuppyAdminStats(periodArg: AdminPeriodArg) {
         ),
         safe(
             () => sql`
+                SELECT
+                    CASE WHEN COALESCE(props->>'cached','false') = 'true' THEN 'memory-cache' ELSE COALESCE(props->>'engine', 'gemini-3.5-flash-lite') END AS engine_id,
+                    COUNT(*) FILTER (WHERE ts >= ${p.startIso}::timestamptz AND ts < ${p.endIso}::timestamptz)::int AS period_calls,
+                    COUNT(*) FILTER (WHERE (ts AT TIME ZONE 'Asia/Kolkata')::date = (NOW() AT TIME ZONE 'Asia/Kolkata')::date)::int AS today_calls,
+                    COUNT(*) FILTER (WHERE props->>'failover' = 'true' AND ts >= ${p.startIso}::timestamptz AND ts < ${p.endIso}::timestamptz)::int AS failovers,
+                    COALESCE(
+                        PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY NULLIF((props->>'ms')::float, 0))
+                        FILTER (WHERE (props->>'ms') ~ '^[0-9]+(\\.[0-9]+)?$' AND (props->>'ms')::float > 0 AND ts >= ${p.startIso}::timestamptz AND ts < ${p.endIso}::timestamptz),
+                        0
+                    )::int AS p50_ms,
+                    MAX(ts) AS last_used
+                FROM site_events
+                WHERE name = 'cuppy_ai_gen'
+                  AND (
+                      (ts >= ${p.startIso}::timestamptz AND ts < ${p.endIso}::timestamptz)
+                      OR (ts AT TIME ZONE 'Asia/Kolkata')::date = (NOW() AT TIME ZONE 'Asia/Kolkata')::date
+                  )
+                GROUP BY 1
+                ORDER BY 2 DESC, 3 DESC
+            `,
+            { rows: [] as Row[] } as never,
+            "cuppy.modelRows",
+        ),
+        safe(
+            () => sql`
+                SELECT
+                    ts,
+                    COALESCE(props->>'engine', 'gemini-3.5-flash-lite') AS engine_id,
+                    COALESCE(props->>'task', 'message') AS task,
+                    COALESCE(props->>'tone', 'auto') AS tone,
+                    COALESCE(props->>'spice', 'medium') AS spice,
+                    CASE WHEN (props->>'ms') ~ '^[0-9]+(\\.[0-9]+)?$' THEN ROUND((props->>'ms')::numeric)::int ELSE 0 END AS ms,
+                    COALESCE(props->>'cached', 'false') = 'true' AS cached,
+                    COALESCE(props->>'failover', 'false') = 'true' AS failover
+                FROM site_events
+                WHERE name = 'cuppy_ai_gen'
+                ORDER BY ts DESC
+                LIMIT 35
+            `,
+            { rows: [] as Row[] } as never,
+            "cuppy.recentRows",
+        ),
+        safe(
+            () => sql`
                 SELECT EXTRACT(HOUR FROM (ts AT TIME ZONE 'Asia/Kolkata'))::int AS hr, COUNT(*)::int AS n
                 FROM site_events
                 WHERE name IN ('cuppy_ai_gen','cuppy_ai_ask') AND ts >= ${p.startIso}::timestamptz AND ts < ${p.endIso}::timestamptz
@@ -1259,7 +1389,7 @@ export async function getCuppyAdminStats(periodArg: AdminPeriodArg) {
             geminiToday: num(tq.gemini_today),
             groqToday: num(tq.groq_today),
             failoversToday: num(tq.failovers_today),
-            combinedDailyLimit: 2500,
+            combinedDailyLimit: 4000,
         },
         conversion: {
             aiSessions: num(cl.ai_sessions),
@@ -1287,6 +1417,63 @@ export async function getCuppyAdminStats(periodArg: AdminPeriodArg) {
             picks: num(r.picks),
         })),
         engines: counts(engines.rows),
+        modelStats: (() => {
+            const byId = new Map<string, CuppyModelStatRow>();
+            const knownOrder = [
+                "groq-gpt-oss-120b",
+                "gemini-3.5-flash-lite",
+                "groq-qwen3.8-27b",
+                "gemini-flash-lite-latest",
+                "groq-gpt-oss-20b",
+            ];
+            for (const id of knownOrder) {
+                const meta = describeCuppyEngine(id, false);
+                byId.set(id, {
+                    engineId: id,
+                    apiProvider: meta.apiProvider,
+                    modelName: meta.modelName,
+                    roleHint: meta.roleHint,
+                    todayCalls: 0,
+                    periodCalls: 0,
+                    failoverCalls: 0,
+                    medianMs: 0,
+                    lastUsedIso: "",
+                });
+            }
+            for (const r of modelRows.rows) {
+                const engineId = str(r.engine_id);
+                const meta = describeCuppyEngine(engineId, engineId === "memory-cache");
+                byId.set(engineId, {
+                    engineId,
+                    apiProvider: meta.apiProvider,
+                    modelName: meta.modelName,
+                    roleHint: meta.roleHint,
+                    todayCalls: num(r.today_calls),
+                    periodCalls: num(r.period_calls),
+                    failoverCalls: num(r.failovers),
+                    medianMs: num(r.p50_ms),
+                    lastUsedIso: r.last_used ? new Date(String(r.last_used)).toISOString() : "",
+                });
+            }
+            return [...byId.values()].sort((a, b) => b.periodCalls - a.periodCalls || b.todayCalls - a.todayCalls);
+        })(),
+        recentCalls: recentRows.rows.map((r): CuppyRecentCallRow => {
+            const cached = Boolean(r.cached);
+            const engineId = str(r.engine_id);
+            const meta = describeCuppyEngine(engineId, cached);
+            return {
+                ts: r.ts ? new Date(String(r.ts)).toISOString() : "",
+                apiProvider: meta.apiProvider,
+                engineId,
+                modelName: meta.modelName,
+                task: str(r.task || "message"),
+                tone: str(r.tone || "auto"),
+                spice: str(r.spice || "medium"),
+                ms: num(r.ms),
+                cached,
+                failover: Boolean(r.failover),
+            };
+        }),
         peakHours: hours.rows.map((r) => ({ key: fmtHour(num(r.hr)), n: num(r.n) })),
         reviews: {
             total: num(ra.n),

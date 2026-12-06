@@ -1076,11 +1076,134 @@ async function CuppyAiTab({ period }: { period: AdminPeriod }) {
             <div className="adm-kpis">
                 <Kpi label="Total AI generations" value={k.gens} prev={k.gensPrev} hint={period.prevHint} />
                 <Kpi label="Suggestions applied" value={k.gens ? pct(k.pickRate) : "—"} hint={`${fmt(k.picks)} picked into wishes`} />
-                <Kpi label="1-Line Auto-Builds" value={k.autobuilds} hint="⚡ ~10s full surprises" />
+                <Kpi label="Groq vs Gemini (Today IST)" value={`${fmt(tq.groqToday)} · ${fmt(tq.geminiToday)}`} hint={`${fmt(tq.totalToday)} total live calls today`} />
                 <Kpi label="Conversion (AI vs No AI)" value={liftTxt} hint={`${fmt(c.conversion.aiCreated)}/${fmt(c.conversion.aiSessions)} AI sessions`} />
                 <Kpi label="Median AI speed" value={k.p50Ms ? ms(k.p50Ms) : "—"} hint={k.p75Ms ? `p75: ${ms(k.p75Ms)}` : "real user calls"} />
                 <Kpi label="Cache hits · DB cost" value={`${fmt(k.cached)} · ₹0`} hint="0 DB queries on /api/cuppy" />
             </div>
+
+            {/* 1B. Live API Provider & Exact Model Telemetry Breakdown */}
+            <Card
+                title={`🔌 Live API Provider & Exact Model Usage (${period.label} + Today IST)`}
+                sub={`Active Routing Mode: ${
+                    c.config.primaryEngine === "gemini"
+                        ? "Google Gemini First"
+                        : c.config.primaryEngine === "groq"
+                            ? "Groq Cloud First (GPT-OSS 120B → Qwen 27B)"
+                            : "Smart Split Auto — Groq openai/gpt-oss-120b (Message, Memory, Ask AI, AutoBuild) + Google gemini-3.5-flash-lite (Quirks, Award, Quiz, Promise, WhatsApp)"
+                }`}
+                wide
+            >
+                <Table
+                    head={[
+                        "API Provider",
+                        "Exact Model ID",
+                        "Assigned Routing Role",
+                        "Today (IST)",
+                        `Calls (${period.label})`,
+                        "Median Speed",
+                        "Failover Saves",
+                        "Last Used (IST)",
+                    ]}
+                    rows={c.modelStats.map((m) => {
+                        const provColor =
+                            m.apiProvider === "Groq Cloud API"
+                                ? "#7C5CFF"
+                                : m.apiProvider === "Google Gemini API"
+                                    ? "#0284c7"
+                                    : "#10b981";
+                        const share = k.gens > 0 ? ` (${pct(Math.min(1, m.periodCalls / k.gens))})` : "";
+                        return [
+                            <span
+                                key="p"
+                                style={{
+                                    display: "inline-block",
+                                    padding: "3px 9px",
+                                    borderRadius: 999,
+                                    fontSize: 11.5,
+                                    fontWeight: 800,
+                                    background: `${provColor}18`,
+                                    color: provColor,
+                                    border: `1px solid ${provColor}44`,
+                                    whiteSpace: "nowrap",
+                                }}
+                            >
+                                {m.apiProvider}
+                            </span>,
+                            <code key="m" style={{ fontWeight: 800 }}>{m.modelName}</code>,
+                            <span key="r" style={{ fontSize: 12, opacity: 0.85 }}>{m.roleHint}</span>,
+                            <b key="t">{fmt(m.todayCalls)}</b>,
+                            <span key="c"><b>{fmt(m.periodCalls)}</b>{share}</span>,
+                            m.medianMs ? ms(m.medianMs) : "0 ms",
+                            fmt(m.failoverCalls),
+                            when(m.lastUsedIso),
+                        ];
+                    })}
+                    empty="No Cuppy AI model calls recorded yet in this period."
+                />
+            </Card>
+
+            {/* 1C. Chronological Live API Call Log ("Konsi API, Konsa Model, Kis Step Par & Kab") */}
+            <Card
+                title="🕒 Recent Cuppy AI API Calls Log (Last 35 Live Requests — Exact Time, API & Model)"
+                sub="Every live Cuppy AI generation with exact IST timestamp, cloud API provider, model ID, wizard step, mood, and latency (zero private wish text stored)."
+                wide
+            >
+                <Table
+                    head={["Exact Time (IST)", "API Provider", "Model Used", "Feature / Step", "Tone · Mood", "Latency & Route"]}
+                    rows={c.recentCalls.map((rc) => {
+                        const provColor =
+                            rc.apiProvider === "Groq Cloud API"
+                                ? "#7C5CFF"
+                                : rc.apiProvider === "Google Gemini API"
+                                    ? "#0284c7"
+                                    : "#10b981";
+                        const diffSec = rc.ts ? Math.max(0, Math.round((Date.now() - new Date(rc.ts).getTime()) / 1000)) : 0;
+                        const ago =
+                            diffSec < 60
+                                ? `${diffSec}s ago`
+                                : diffSec < 3600
+                                    ? `${Math.floor(diffSec / 60)}m ago`
+                                    : diffSec < 86400
+                                        ? `${Math.floor(diffSec / 3600)}h ago`
+                                        : `${Math.floor(diffSec / 86400)}d ago`;
+                        const routeBadge = rc.cached
+                            ? "⚡ RAM Cache"
+                            : rc.failover
+                                ? "🛡️ Failover Rescue"
+                                : "✓ Primary";
+                        return [
+                            <span key="ts" style={{ whiteSpace: "nowrap" }}>
+                                <b>{when(rc.ts)}</b>{" "}
+                                <small style={{ opacity: 0.7 }}>({ago})</small>
+                            </span>,
+                            <span
+                                key="pv"
+                                style={{
+                                    display: "inline-block",
+                                    padding: "2px 8px",
+                                    borderRadius: 999,
+                                    fontSize: 11,
+                                    fontWeight: 800,
+                                    background: `${provColor}18`,
+                                    color: provColor,
+                                    border: `1px solid ${provColor}44`,
+                                    whiteSpace: "nowrap",
+                                }}
+                            >
+                                {rc.apiProvider}
+                            </span>,
+                            <code key="md" style={{ fontWeight: 800 }}>{rc.modelName}</code>,
+                            TASK_LABEL[rc.task] || rc.task,
+                            <code key="tn">{`${rc.tone} · ${rc.spice}`}</code>,
+                            <span key="ms" style={{ whiteSpace: "nowrap" }}>
+                                <b>{rc.cached ? "0 ms" : ms(rc.ms)}</b> · <small>{routeBadge}</small>
+                            </span>,
+                        ];
+                    })}
+                    empty="No recent Cuppy AI calls logged yet."
+                />
+            </Card>
 
             {/* 🎬 Dedicated Rewarded Video Ad Funnel Card */}
             <Card

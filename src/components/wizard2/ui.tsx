@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { WishType } from "@/lib/wish/schema";
 import {
     PRODUCTION_REWARDED_UNIT,
@@ -9,7 +9,7 @@ import {
     getRemainingCuppyCredits,
     playCuppyRewardedAd,
 } from "@/lib/cuppyRewarded";
-import { track } from "@/lib/track";
+import { track, getTrackingSid } from "@/lib/track";
 
 /* ---------- Wizard settings: Cuppy mascot / sounds / celebrations (saved) ---------- */
 export interface WizardSettings { mascot: boolean; sound: boolean; celebrate: boolean }
@@ -70,12 +70,110 @@ export interface CuppyChatContext {
     wishType?: WishType;
     stepId?: string;
     storyMemory?: string;
+    draftText?: string;
+    applyLabel?: string;
+    onApplyText?: (text: string) => void;
     allowAsk?: boolean;
     allowNoFilter?: boolean;
     rewardedEnabled?: boolean;
     freeClicksLimit?: number;
     rewardedBonusClicks?: number;
     rewardedAdUnit?: string;
+}
+
+interface ChatTurnItem {
+    role: "user" | "assistant";
+    text: string;
+    applyText?: string;
+}
+
+function renderCleanInline(rawLine: string, autoLeadLabel = false): ReactNode {
+    // Support legacy **bold** tokens while guaranteeing zero raw * or ` characters ever render
+    if (/\*\*[^*]+\*\*/.test(rawLine)) {
+        const parts = rawLine.split(/(\*\*[^*]+\*\*)/g).filter(Boolean);
+        return parts.map((part, i) => {
+            if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
+                const inner = part.slice(2, -2).replace(/[*`]/g, "").trim();
+                return <strong key={i} className="wz2-cgpt-strong">{inner}</strong>;
+            }
+            return <span key={i}>{part.replace(/[*`]/g, "")}</span>;
+        });
+    }
+    const clean = rawLine.replace(/[*`]/g, "").trim();
+    if (autoLeadLabel) {
+        const leadMatch = clean.match(/^([^:\n]{2,32}):\s+([\s\S]+)$/);
+        if (leadMatch && !/^https?$/i.test(leadMatch[1].trim())) {
+            return (
+                <>
+                    <strong className="wz2-cgpt-strong">{leadMatch[1]}:</strong> {leadMatch[2]}
+                </>
+            );
+        }
+    }
+    return clean;
+}
+
+function renderCuppyFormattedReply(raw: string): ReactNode {
+    const normalized = raw
+        .replace(/\r\n?/g, "\n")
+        .replace(/[ \t]+\*[ \t]+(?=[A-Za-z0-9"“‘])/g, "\n• ")
+        .replace(/^[ \t]*[*-][ \t]+/gm, "• ")
+        .replace(/^[ \t]*#{1,6}[ \t]+/gm, "")
+        .trim();
+
+    const lines = normalized
+        .split("\n")
+        .map((l) => l.trim())
+        .filter(Boolean);
+
+    type Block =
+        | { kind: "p"; text: string }
+        | { kind: "list"; items: Array<{ num?: string; text: string }> };
+
+    const blocks: Block[] = [];
+    for (const line of lines) {
+        const numMatch = line.match(/^(\d{1,2})[.)]\s+([\s\S]+)$/);
+        const bulMatch = !numMatch ? line.match(/^•\s+([\s\S]+)$/) : null;
+        if (numMatch || bulMatch) {
+            const item = numMatch
+                ? { num: numMatch[1], text: numMatch[2] }
+                : { text: bulMatch![1] };
+            const prev = blocks[blocks.length - 1];
+            if (prev && prev.kind === "list") {
+                prev.items.push(item);
+            } else {
+                blocks.push({ kind: "list", items: [item] });
+            }
+        } else {
+            const cleanP = line.replace(/[*`]/g, "").trim();
+            if (cleanP) blocks.push({ kind: "p", text: line });
+        }
+    }
+
+    return (
+        <div className="wz2-cgpt-rich">
+            {blocks.map((b, bi) =>
+                b.kind === "p" ? (
+                    <p key={bi} className="wz2-cgpt-p">
+                        {renderCleanInline(b.text, false)}
+                    </p>
+                ) : (
+                    <div key={bi} className="wz2-cgpt-list">
+                        {b.items.map((it, li) => (
+                            <div key={li} className="wz2-cgpt-li">
+                                {it.num ? (
+                                    <span className="wz2-cgpt-num">{it.num}</span>
+                                ) : (
+                                    <span className="wz2-cgpt-dot" aria-hidden="true" />
+                                )}
+                                <span className="wz2-cgpt-li-txt">{renderCleanInline(it.text, true)}</span>
+                            </div>
+                        ))}
+                    </div>
+                ),
+            )}
+        </div>
+    );
 }
 
 export function Cuppy({
@@ -94,8 +192,37 @@ export function Cuppy({
     const [happy, setHappy] = useState(false);
     const [askOpen, setAskOpen] = useState(false);
     const [question, setQuestion] = useState("");
-    const [reply, setReply] = useState("");
+    const [turns, setTurns] = useState<ChatTurnItem[]>([]);
+    const [hydrated, setHydrated] = useState(false);
+    const [appliedLine, setAppliedLine] = useState("");
+    const [copiedLine, setCopiedLine] = useState("");
     const [thinking, setThinking] = useState(false);
+    const scrollRef = useRef<HTMLDivElement | null>(null);
+
+    useEffect(() => {
+        try {
+            const raw = sessionStorage.getItem("bw-cuppy-chat-v2");
+            if (raw) {
+                const parsed = JSON.parse(raw) as ChatTurnItem[];
+                if (Array.isArray(parsed) && parsed.length > 0) setTurns(parsed.slice(-8));
+            }
+        } catch {
+            /* ignore */
+        }
+        setHydrated(true);
+    }, []);
+
+    useEffect(() => {
+        if (!hydrated) return;
+        try {
+            sessionStorage.setItem("bw-cuppy-chat-v2", JSON.stringify(turns.slice(-8)));
+        } catch {
+            /* ignore */
+        }
+        if (scrollRef.current) {
+            scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+        }
+    }, [turns, thinking, askOpen, hydrated]);
     const [rewardGate, setRewardGate] = useState<{ open: boolean; q: string; busy: boolean; note: string }>({
         open: false,
         q: "",
@@ -115,10 +242,7 @@ export function Cuppy({
         return () => clearTimeout(t);
     }, [happyKey]);
 
-    useEffect(() => {
-        setReply("");
-        setAskOpen(false);
-    }, [chatCtx?.stepId]);
+    const latestAssistant = [...turns].reverse().find((t) => t.role === "assistant");
 
     const sendQuestion = async (qRaw?: string, bypassGate = false) => {
         const q = (qRaw ?? question).trim();
@@ -129,7 +253,17 @@ export function Cuppy({
             void ensureGptLoaded();
             return;
         }
+        setQuestion("");
+        setTurns((prev) => [...prev.slice(-7), { role: "user", text: q }]);
         setThinking(true);
+        const historyPayload = turns.slice(-6).map((t) => ({
+            role: t.role,
+            text: t.applyText ? `${t.text} [Suggested: ${t.applyText}]` : t.text,
+        }));
+        const priorSuggestions = turns
+            .map((t) => t.applyText)
+            .filter((x): x is string => Boolean(x))
+            .slice(-5);
         try {
             const res = await fetch("/api/cuppy", {
                 method: "POST",
@@ -142,12 +276,16 @@ export function Cuppy({
                     vibe: chatCtx?.vibe || "",
                     stepContext: chatCtx?.stepId || "",
                     storyContext: chatCtx?.storyMemory || "",
+                    draft: chatCtx?.draftText || "",
+                    history: historyPayload,
+                    avoid: priorSuggestions,
                     hint: q,
                     fresh: true,
+                    sid: getTrackingSid(),
                 }),
             });
             const data = (await res.json()) as {
-                items?: Array<{ text: string }>;
+                items?: Array<{ text: string; applyText?: string }>;
                 engine?: string;
                 cached?: boolean;
                 failover?: boolean;
@@ -156,45 +294,42 @@ export function Cuppy({
                 pauseMessage?: string;
             };
             if (data.paused && data.pauseMessage) {
-                setReply(data.pauseMessage);
-                setAskOpen(false);
+                setTurns((prev) => [...prev.slice(-7), { role: "assistant", text: data.pauseMessage! }]);
                 return;
             }
             if (data.items?.[0]?.text) {
-                track("cuppy_ai_gen", {
-                    task: "chat",
-                    tone: "auto",
-                    spice: "medium",
-                    engine: data.engine || "unknown",
-                    cached: Boolean(data.cached),
-                    failover: Boolean(data.failover),
-                    ms: data.ms ?? 0,
-                    hasHint: true,
-                    hasMemory: Boolean(chatCtx?.storyMemory),
-                });
+                const item = data.items[0];
                 if (!data.cached && rEnabled) {
                     consumeCuppyCredit();
                 }
-                setReply(data.items[0].text);
-                setQuestion("");
+                setTurns((prev) => [
+                    ...prev.slice(-7),
+                    { role: "assistant", text: item.text, applyText: item.applyText },
+                ]);
                 setHappy(true);
                 setTimeout(() => setHappy(false), 1300);
             }
         } catch {
-            setReply("Add 1 funny inside joke + Blow the Candles before the finale—that combo always wins! 🧁🎉");
+            setTurns((prev) => [
+                ...prev.slice(-7),
+                { role: "assistant", text: "Add 1 funny inside joke + Blow the Candles before the finale—that combo always wins! 🧁🎉" },
+            ]);
         } finally {
             setThinking(false);
         }
     };
 
     if (!text) return null;
-    if (!mascot) return <div className="wz2-tip"><span aria-hidden="true">💡</span><span>{reply || text}</span></div>;
+    if (!mascot) {
+        const tipTxt = latestAssistant?.text ? latestAssistant.text.replace(/[*#`]/g, "").replace(/\s+/g, " ").trim() : text;
+        return <div className="wz2-tip"><span aria-hidden="true">💡</span><span>{tipTxt}</span></div>;
+    }
     return (
         <div className="wz2-cuppy-wrap">
             <div className={`wz2-cuppy ${happy || thinking ? "is-happy" : ""}`}>
                 {CUPPY_SVG}
                 <div className="wz2-bubble" role="note">
-                    <span>{reply || text}</span>
+                    <span>{text}</span>
                     <span className="wz2-bubble-acts">
                         {chatCtx?.allowAsk !== false && (
                             <button
@@ -203,7 +338,7 @@ export function Cuppy({
                                 onClick={() => setAskOpen((o) => !o)}
                                 aria-expanded={askOpen}
                             >
-                                {askOpen ? "Close" : "🧁 Ask AI"}
+                                {askOpen ? "Hide chat" : turns.length > 0 ? "🧁 Open Cuppy Chat" : "🧁 Ask Cuppy"}
                             </button>
                         )}
                         <button type="button" onClick={onHide} aria-label="Hide tips">✕</button>
@@ -211,15 +346,162 @@ export function Cuppy({
                 </div>
             </div>
             {askOpen && chatCtx?.allowAsk !== false && (
-                <div className="wz2-cuppy-chat">
-                    <div className="wz2-ai-bar">
+                <div className="wz2-cgpt" role="region" aria-label="Cuppy AI Chat">
+                    <div className="wz2-cgpt-head">
+                        <div className="wz2-cgpt-brand">
+                            <span className="wz2-cgpt-ava" aria-hidden="true">{CUPPY_SVG}</span>
+                            <b>Cuppy</b>
+                            <span className="wz2-cgpt-sub">AI Co-Director</span>
+                        </div>
+                        <div className="wz2-cgpt-head-acts">
+                            {turns.length > 0 && (
+                                <button
+                                    type="button"
+                                    className="wz2-cgpt-iconbtn"
+                                    title="Start new chat"
+                                    onClick={() => setTurns([])}
+                                >
+                                    ↺ New chat
+                                </button>
+                            )}
+                            <button
+                                type="button"
+                                className="wz2-cgpt-iconbtn"
+                                title="Close chat"
+                                aria-label="Close Cuppy chat"
+                                onClick={() => setAskOpen(false)}
+                            >
+                                ✕
+                            </button>
+                        </div>
+                    </div>
+
+                    <div className="wz2-cgpt-scroll" ref={scrollRef} aria-live="polite">
+                        {turns.length === 0 && !thinking && (
+                            <div className="wz2-cgpt-empty">
+                                Ask me anything — how to make an unforgettable surprise, which game fits best, gift ideas, or ask me to write a custom line!
+                            </div>
+                        )}
+                        {turns.map((t, idx) =>
+                            t.role === "user" ? (
+                                <div key={idx} className="wz2-cgpt-row is-user">
+                                    <div className="wz2-cgpt-user-bubble">{t.text}</div>
+                                </div>
+                            ) : (
+                                <div key={idx} className="wz2-cgpt-row is-ai">
+                                    <span className="wz2-cgpt-ai-ava" aria-hidden="true">{CUPPY_SVG}</span>
+                                    <div className="wz2-cgpt-ai-body">
+                                        {(!t.applyText || t.text.replace(/[*`]/g, "").trim().toLowerCase() !== t.applyText.replace(/[*`]/g, "").trim().toLowerCase()) &&
+                                            renderCuppyFormattedReply(t.text)}
+                                        {t.applyText && (
+                                            <div className="wz2-cgpt-canvas">
+                                                <span className="wz2-cgpt-canvas-lbl">💌 Ready-to-use line</span>
+                                                <div className="wz2-cgpt-canvas-txt">{t.applyText.replace(/[*`]/g, "").trim()}</div>
+                                                <div className="wz2-cgpt-canvas-bar">
+                                                    {chatCtx?.onApplyText && (
+                                                        <button
+                                                            type="button"
+                                                            className={`wz2-cgpt-act is-primary ${appliedLine === t.applyText ? "is-done" : ""}`}
+                                                            onClick={() => {
+                                                                chatCtx?.onApplyText?.(t.applyText!);
+                                                                setAppliedLine(t.applyText!);
+                                                                track("cuppy_ai_pick", { task: "chat", step: chatCtx?.stepId || "" });
+                                                                setTimeout(() => setAppliedLine(""), 2000);
+                                                            }}
+                                                        >
+                                                            {appliedLine === t.applyText
+                                                                ? `✓ Added to ${chatCtx?.applyLabel || "card"}`
+                                                                : `Use in ${chatCtx?.applyLabel || "card"}`}
+                                                        </button>
+                                                    )}
+                                                    <button
+                                                        type="button"
+                                                        className="wz2-cgpt-act"
+                                                        onClick={async () => {
+                                                            try {
+                                                                await navigator.clipboard.writeText(t.applyText!);
+                                                                setCopiedLine(t.applyText!);
+                                                                setTimeout(() => setCopiedLine(""), 1800);
+                                                            } catch {
+                                                                /* ignore */
+                                                            }
+                                                        }}
+                                                    >
+                                                        {copiedLine === t.applyText ? "✓ Copied" : "Copy"}
+                                                    </button>
+                                                    {idx === turns.length - 1 && (
+                                                        <button
+                                                            type="button"
+                                                            className="wz2-cgpt-act"
+                                                            disabled={thinking}
+                                                            onClick={() => void sendQuestion("Give me a completely different, fresher idea")}
+                                                        >
+                                                            ↻ Try another
+                                                        </button>
+                                                    )}
+                                                </div>
+                                            </div>
+                                        )}
+                                    </div>
+                                </div>
+                            ),
+                        )}
+                        {thinking && (
+                            <div className="wz2-cgpt-row is-ai">
+                                <span className="wz2-cgpt-ai-ava" aria-hidden="true">{CUPPY_SVG}</span>
+                                <div className="wz2-cgpt-dots" aria-label="Cuppy is typing">
+                                    <i /><i /><i />
+                                </div>
+                            </div>
+                        )}
+                    </div>
+
+                    <div className="wz2-cgpt-prompts">
+                        {(turns.length === 0
+                            ? [
+                                "Wish kaise banau? Best tips do",
+                                "Kaunsa game sabse best rahega?",
+                                chatCtx?.allowNoFilter === false
+                                    ? "Cute Hinglish wish likh do"
+                                    : "Unfiltered Hinglish roast likho",
+                            ]
+                            : latestAssistant?.applyText
+                                ? [
+                                    "Funnier in Hinglish",
+                                    "Shorter & punchier",
+                                    "Totally different angle",
+                                    "More emotional",
+                                ]
+                                : [
+                                    `Write a custom line for ${chatCtx?.name || "them"}`,
+                                    "Best game combo batao",
+                                    "Unique surprise idea batao",
+                                ]
+                        ).map((preset) => (
+                            <button
+                                key={preset}
+                                type="button"
+                                className="wz2-cgpt-pill"
+                                disabled={thinking}
+                                onClick={() => void sendQuestion(preset)}
+                            >
+                                {preset}
+                            </button>
+                        ))}
+                    </div>
+
+                    <div className="wz2-cgpt-composer">
                         <input
-                            className="wz2-ai-input"
+                            className="wz2-cgpt-input"
                             type="text"
                             value={question}
-                            maxLength={180}
-                            placeholder={`Ask Cuppy anything (e.g. surprise idea for ${chatCtx?.name || "them"}, Hinglish line…)`}
-                            aria-label="Ask Cuppy AI"
+                            maxLength={220}
+                            placeholder={
+                                turns.length > 0
+                                    ? "Ask anything or reply to Cuppy…"
+                                    : "Ask anything (e.g. wish kaise banau, best game, ya Hinglish line)…"
+                            }
+                            aria-label="Message Cuppy AI"
                             onChange={(e) => setQuestion(e.target.value)}
                             onKeyDown={(e) => {
                                 if (e.key === "Enter") {
@@ -230,36 +512,13 @@ export function Cuppy({
                         />
                         <button
                             type="button"
-                            className="bw-btn bw-btn-primary bw-btn-sm wz2-ai-btn"
+                            className={`wz2-cgpt-send ${question.trim() ? "is-ready" : ""}`}
                             disabled={thinking || !question.trim()}
+                            aria-label="Send message"
                             onClick={() => void sendQuestion()}
                         >
-                            {thinking ? "…" : "Ask"}
+                            ↑
                         </button>
-                    </div>
-                    <div className="wz2-chips" style={{ marginTop: 8 }}>
-                        {(chatCtx?.allowNoFilter === false
-                            ? [
-                                "Give me a cute Hinglish birthday line",
-                                "Give me a heartfelt emotional line",
-                                "Suggest a unique surprise idea",
-                            ]
-                            : [
-                                "Give me an unfiltered Hinglish roast line",
-                                "Give me a 3 AM real emotional line",
-                                "Suggest a unique surprise idea",
-                            ]
-                        ).map((preset) => (
-                            <button
-                                key={preset}
-                                type="button"
-                                className="wz2-chip wz2-ai-tone"
-                                disabled={thinking}
-                                onClick={() => void sendQuestion(preset)}
-                            >
-                                {preset}
-                            </button>
-                        ))}
                     </div>
                     {rewardGate.open && (
                         <div className="bw-card" style={{ marginTop: 10, padding: "12px 14px", borderRadius: 16, textAlign: "center" }}>

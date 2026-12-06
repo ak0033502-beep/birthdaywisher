@@ -1,5 +1,6 @@
 import "@/lib/netFix";
-import { NextResponse } from "next/server";
+import { NextResponse, after } from "next/server";
+import { browserOf, deviceOf, recordEvents } from "@/lib/analytics";
 import { checkMemoryRateLimit, getTrustedIp, isSameOriginRequest } from "@/lib/security";
 import {
     CUPPY_SPICES,
@@ -8,6 +9,7 @@ import {
     buildCuratedFallback,
     generateCuppyIdeas,
     normalizeAutoBuild,
+    type CuppyChatTurn,
     type CuppyRequest,
     type CuppySpice,
     type CuppyTask,
@@ -74,6 +76,17 @@ export async function POST(req: Request) {
         draft: typeof body.draft === "string" ? body.draft : "",
         storyContext: typeof body.storyContext === "string" ? body.storyContext : "",
         stepContext: typeof body.stepContext === "string" ? body.stepContext : "",
+        history: Array.isArray(body.history)
+            ? body.history
+                  .filter(
+                      (x): x is CuppyChatTurn =>
+                          Boolean(x) &&
+                          typeof x === "object" &&
+                          ((x as CuppyChatTurn).role === "user" || (x as CuppyChatTurn).role === "assistant") &&
+                          typeof (x as CuppyChatTurn).text === "string",
+                  )
+                  .slice(-6)
+            : undefined,
         avoid: Array.isArray(body.avoid)
             ? body.avoid.filter((x): x is string => typeof x === "string").slice(0, 6)
             : undefined,
@@ -106,6 +119,44 @@ export async function POST(req: Request) {
     }
 
     const result = await generateCuppyIdeas(payload);
+    const ms = Date.now() - t0;
+    const ua = req.headers.get("user-agent") || "";
+    const country = (req.headers.get("x-vercel-ip-country") || "").slice(0, 4) || "??";
+    const clientSid = typeof body.sid === "string" ? body.sid : undefined;
+
+    after(async () => {
+        try {
+            await recordEvents(
+                [
+                    {
+                        name: "cuppy_ai_gen",
+                        path: "/create",
+                        sid: clientSid,
+                        props: {
+                            task,
+                            tone,
+                            spice,
+                            engine: result.engine,
+                            cached: Boolean(result.cached),
+                            failover: Boolean(result.failover),
+                            ms,
+                            hasHint: Boolean(payload.hint?.trim()),
+                            hasMemory: Boolean(payload.storyContext?.trim()),
+                        },
+                    },
+                ],
+                {
+                    src: "direct",
+                    device: deviceOf(ua),
+                    browser: browserOf(ua),
+                    country,
+                },
+            );
+        } catch {
+            /* non-blocking telemetry */
+        }
+    });
+
     return NextResponse.json(
         {
             items: result.items,
@@ -113,7 +164,7 @@ export async function POST(req: Request) {
             engine: result.engine,
             cached: Boolean(result.cached),
             failover: Boolean(result.failover),
-            ms: Date.now() - t0,
+            ms,
         },
         { headers: { "Cache-Control": "no-store" } },
     );

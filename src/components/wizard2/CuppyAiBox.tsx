@@ -12,7 +12,7 @@ import {
     getRemainingCuppyCredits,
     playCuppyRewardedAd,
 } from "@/lib/cuppyRewarded";
-import { track } from "@/lib/track";
+import { track, getTrackingSid } from "@/lib/track";
 import type { EditorEnv } from "./editors";
 import { CUPPY_SVG } from "./ui";
 
@@ -263,6 +263,24 @@ const CHIPS_BY_TAB: Record<CuppySpice, Array<{ id: CuppyTone; label: string; hot
         { id: "hindi", label: "🙏 Hindi" },
     ],
 };
+
+const QUICK_TRAITS_COUPLE = [
+    "Late-night drives",
+    "Steals food",
+    "Overthinker",
+    "Long distance",
+    "My safe place",
+    "Always late",
+];
+
+const QUICK_TRAITS_FRIEND = [
+    "Always late",
+    "Momos / Foodie",
+    "3 AM listener",
+    "Cancels plans",
+    "Kanjoos",
+    "Secretly soft",
+];
 
 /** Client-safe instant handpicked favourites shown seamlessly during Cozy Pause Mode (zero API calls). */
 function getLocalHandpicked(
@@ -519,6 +537,22 @@ export function CuppyAiBox({
         (task === "message" || task === "memory" || task === "gratitude" || task === "promise" || task === "whatsapp");
 
     const toneChips = CHIPS_BY_TAB[effectiveSpice];
+    const isRomanticRel =
+        env.wishType === "anniversary" ||
+        /\b(partner|boyfriend|girlfriend|husband|wife|couple|crush|fiance)\b/i.test(env.relationship || "");
+    const quickTraits = isRomanticRel ? QUICK_TRAITS_COUPLE : QUICK_TRAITS_FRIEND;
+
+    const toggleQuickTrait = (trait: string) => {
+        const parts = hint
+            .split(",")
+            .map((s) => s.trim())
+            .filter(Boolean);
+        const exists = parts.some((p) => p.toLowerCase() === trait.toLowerCase());
+        const next = exists
+            ? parts.filter((p) => p.toLowerCase() !== trait.toLowerCase())
+            : [...parts, trait];
+        setHint(next.join(", ").slice(0, 240));
+    };
 
     // Seamless Cozy Pause Card — warm pyara note + instant handpicked favourites (zero broken feel!)
     if (isPaused) {
@@ -621,6 +655,7 @@ export function CuppyAiBox({
                     storyContext: env.storyMemory || "",
                     avoid: items.map((x) => x.text.slice(0, 90)),
                     fresh,
+                    sid: getTrackingSid(),
                 }),
             });
             if (res.status === 429) {
@@ -646,17 +681,6 @@ export function CuppyAiBox({
                 env.react();
                 return;
             }
-            track("cuppy_ai_gen", {
-                task,
-                tone: chosenTone,
-                spice: chosenSpice,
-                engine: data.engine || "unknown",
-                cached: Boolean(data.cached),
-                failover: Boolean(data.failover),
-                ms: data.ms ?? 0,
-                hasHint: Boolean(hint.trim()),
-                hasMemory: Boolean(env.storyMemory),
-            });
             if (!data.cached) {
                 gate.recordCompletedCall();
             }
@@ -747,6 +771,28 @@ export function CuppyAiBox({
                 >
                     {loading ? "Baking…" : "🪄 Write"}
                 </button>
+            </div>
+
+            <div className="wz2-ai-traits" role="group" aria-label="Quick personal traits">
+                <span className="wz2-ai-traits-lbl">Quick add:</span>
+                {quickTraits.map((tr) => {
+                    const selected = hint
+                        .split(",")
+                        .map((s) => s.trim().toLowerCase())
+                        .includes(tr.toLowerCase());
+                    return (
+                        <button
+                            key={tr}
+                            type="button"
+                            className={`wz2-ai-trait ${selected ? "is-on" : ""}`}
+                            disabled={loading}
+                            onClick={() => toggleQuickTrait(tr)}
+                        >
+                            {selected ? "✓ " : "+ "}
+                            {tr}
+                        </button>
+                    );
+                })}
             </div>
 
             <div className="wz2-ai-tones" role="group" aria-label="AI tone options">
@@ -897,6 +943,7 @@ export function CuppyMagicAutoBuild({
                     wishType,
                     hint: brief.trim(),
                     fresh: true,
+                    sid: getTrackingSid(),
                 }),
             });
             if (res.status === 429) track("cuppy_ai_429", { task: "autobuild" });
@@ -911,17 +958,6 @@ export function CuppyMagicAutoBuild({
             if (!res.ok || !data.autoBuild) {
                 throw new Error(data.error || "Cuppy couldn't auto-build right now—try once more!");
             }
-            track("cuppy_ai_gen", {
-                task: "autobuild",
-                tone: preset.id,
-                spice: preset.spice,
-                engine: data.engine || "unknown",
-                cached: Boolean(data.cached),
-                failover: Boolean(data.failover),
-                ms: data.ms ?? 0,
-                hasHint: true,
-                hasMemory: false,
-            });
             if (!data.cached) {
                 gate.recordCompletedCall();
             }

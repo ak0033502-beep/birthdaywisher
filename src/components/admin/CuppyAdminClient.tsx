@@ -166,9 +166,9 @@ export function CuppySwitchboard({ initial }: { initial: CuppyAdminConfig }) {
                         value={cfg.primaryEngine}
                         onChange={(e) => setCfg({ ...cfg, primaryEngine: e.target.value as PrimaryEngineMode })}
                     >
-                        <option value="auto">Auto (Gemini 3.5 Flash Lite → Groq Qwen Failover)</option>
-                        <option value="gemini">Google Gemini First (Best Hinglish / Hindi)</option>
-                        <option value="groq">Groq Open-Source First (Qwen 3.8 27B / GPT-OSS 120B)</option>
+                        <option value="auto">Auto Smart Split (Groq GPT-OSS 120B for Message/Memory/Chat + Gemini 3.5 Lite for Quick Cards)</option>
+                        <option value="gemini">Google Gemini First (gemini-3.5-flash-lite → Groq 120B Failover)</option>
+                        <option value="groq">Groq Open-Source First (openai/gpt-oss-120b → Qwen 3.8 27B)</option>
                     </select>
                 </label>
 
