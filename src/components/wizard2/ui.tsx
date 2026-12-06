@@ -198,6 +198,7 @@ export function Cuppy({
     const [copiedLine, setCopiedLine] = useState("");
     const [thinking, setThinking] = useState(false);
     const scrollRef = useRef<HTMLDivElement | null>(null);
+    const panelRef = useRef<HTMLDivElement | null>(null);
 
     useEffect(() => {
         try {
@@ -325,11 +326,11 @@ export function Cuppy({
         return <div className="wz2-tip"><span aria-hidden="true">💡</span><span>{tipTxt}</span></div>;
     }
     return (
-        <div className="wz2-cuppy-wrap">
+        <div className={`wz2-cuppy-wrap ${askOpen ? "is-open" : ""}`}>
             <div className={`wz2-cuppy ${happy || thinking ? "is-happy" : ""}`}>
                 {CUPPY_SVG}
                 <div className="wz2-bubble" role="note">
-                    <span>{text}</span>
+                    <span className="wz2-bubble-txt">{text}</span>
                     <span className="wz2-bubble-acts">
                         {chatCtx?.allowAsk !== false && (
                             <button
@@ -338,15 +339,15 @@ export function Cuppy({
                                 onClick={() => setAskOpen((o) => !o)}
                                 aria-expanded={askOpen}
                             >
-                                {askOpen ? "Hide chat" : turns.length > 0 ? "🧁 Open Cuppy Chat" : "🧁 Ask Cuppy"}
+                                {askOpen ? "Hide chat" : turns.length > 0 ? "🧁 Open Chat" : "🧁 Ask Cuppy"}
                             </button>
                         )}
-                        <button type="button" onClick={onHide} aria-label="Hide tips">✕</button>
+                        <button type="button" className="wz2-bubble-x" onClick={onHide} aria-label="Hide tips">✕</button>
                     </span>
                 </div>
             </div>
             {askOpen && chatCtx?.allowAsk !== false && (
-                <div className="wz2-cgpt" role="region" aria-label="Cuppy AI Chat">
+                <div className="wz2-cgpt" ref={panelRef} role="region" aria-label="Cuppy AI Chat">
                     <div className="wz2-cgpt-head">
                         <div className="wz2-cgpt-brand">
                             <span className="wz2-cgpt-ava" aria-hidden="true">{CUPPY_SVG}</span>
@@ -361,12 +362,12 @@ export function Cuppy({
                                     title="Start new chat"
                                     onClick={() => setTurns([])}
                                 >
-                                    ↺ New chat
+                                    ↺ <span className="wz2-cgpt-new-lbl">New chat</span>
                                 </button>
                             )}
                             <button
                                 type="button"
-                                className="wz2-cgpt-iconbtn"
+                                className="wz2-cgpt-iconbtn is-close"
                                 title="Close chat"
                                 aria-label="Close Cuppy chat"
                                 onClick={() => setAskOpen(false)}
@@ -494,14 +495,24 @@ export function Cuppy({
                         <input
                             className="wz2-cgpt-input"
                             type="text"
+                            enterKeyHint="send"
+                            autoComplete="off"
+                            autoCorrect="on"
                             value={question}
                             maxLength={220}
                             placeholder={
                                 turns.length > 0
-                                    ? "Ask anything or reply to Cuppy…"
-                                    : "Ask anything (e.g. wish kaise banau, best game, ya Hinglish line)…"
+                                    ? "Reply to Cuppy…"
+                                    : "Ask Cuppy anything (tips, games, Hinglish wish)…"
                             }
                             aria-label="Message Cuppy AI"
+                            onFocus={() => {
+                                if (typeof window !== "undefined" && window.innerWidth <= 640) {
+                                    setTimeout(() => {
+                                        panelRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+                                    }, 220);
+                                }
+                            }}
                             onChange={(e) => setQuestion(e.target.value)}
                             onKeyDown={(e) => {
                                 if (e.key === "Enter") {
@@ -521,7 +532,7 @@ export function Cuppy({
                         </button>
                     </div>
                     {rewardGate.open && (
-                        <div className="bw-card" style={{ marginTop: 10, padding: "12px 14px", borderRadius: 16, textAlign: "center" }}>
+                        <div className="bw-card" style={{ margin: "0 12px 12px", padding: "12px 14px", borderRadius: 16, textAlign: "center" }}>
                             <p style={{ margin: "0 0 8px", fontSize: 13, fontWeight: 700 }}>
                                 You&apos;ve used your {fLimit} free Cuppy AI clicks! Watch 1 short video ad to unlock <b>+{bAmount} extra rewrites</b>.
                             </p>
