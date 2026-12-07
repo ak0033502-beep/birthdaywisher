@@ -4,20 +4,30 @@ import { ensureAnalytics, kvGet, kvSet } from "@/lib/analytics";
 
 /**
  * 6-Layer Hardened Admin Authentication:
- * 1. Owner Email Lock: Strictly restricted to ALLOWED_ADMIN_EMAIL (akalloverservices@gmail.com).
+ * 1. Owner Email Lock: Strictly restricted to ALLOWED_ADMIN_EMAILS
+ *    (akalloverservices@gmail.com & ak0033502@gmail.com).
  * 2. Mandatory 2FA Email OTP: Password alone NEVER issues a session; requires a single-use
- *    5-minute 6-digit OTP delivered to akalloverservices@gmail.com (stored only as HMAC-SHA256).
+ *    5-minute 6-digit OTP delivered to the matched owner Gmail (stored only as HMAC-SHA256).
  * 3. Device-Bound v2 Session Cookie: HttpOnly + Secure + SameSite=Strict, 24h max-age,
  *    cryptographically bound to OS + Browser family fingerprint + server revocation epoch.
  * 4. Instant Global Kill-Switch: Bumping `admin_session_epoch` revokes all active sessions everywhere.
  */
 
 export const ADMIN_COOKIE = "bw_admin";
-export const ALLOWED_ADMIN_EMAIL = (
-    process.env.ADMIN_ALLOWED_EMAIL || "akalloverservices@gmail.com"
-)
-    .trim()
-    .toLowerCase();
+const DEFAULT_OWNER_EMAILS = [
+    "akalloverservices@gmail.com",
+    "ak0033502@gmail.com",
+] as const;
+
+export const ALLOWED_ADMIN_EMAIL = "akalloverservices@gmail.com";
+
+export function getAllowedAdminEmails(): string[] {
+    const envRaw = (process.env.ADMIN_ALLOWED_EMAIL || "").trim().toLowerCase();
+    const fromEnv = envRaw
+        ? envRaw.split(",").map((e) => e.trim()).filter(Boolean)
+        : [];
+    return Array.from(new Set([...DEFAULT_OWNER_EMAILS, ...fromEnv]));
+}
 
 // 24-hour session lifetime (forces fresh 2FA after 24h while keeping daily workflow smooth)
 const SESSION_MAX_AGE_SEC = 24 * 3600;
@@ -41,14 +51,28 @@ export function getAdminSigningKey(): Buffer {
         .digest();
 }
 
-/** Constant-time verification that email matches ONLY akalloverservices@gmail.com */
-export function checkAdminEmail(input: unknown): boolean {
-    if (typeof input !== "string") return false;
+/**
+ * Constant-time verification against authorized owner Gmails
+ * (akalloverservices@gmail.com and ak0033502@gmail.com).
+ * Returns the canonical matched lowercase email, or null if unauthorized.
+ */
+export function resolveAdminEmail(input: unknown): string | null {
+    if (typeof input !== "string") return null;
     const normalized = input.trim().toLowerCase();
-    if (!normalized || normalized.length > 120) return false;
+    if (!normalized || normalized.length > 120) return null;
     const a = crypto.createHash("sha256").update(normalized).digest();
-    const b = crypto.createHash("sha256").update(ALLOWED_ADMIN_EMAIL).digest();
-    return crypto.timingSafeEqual(a, b);
+    let matched: string | null = null;
+    for (const candidate of getAllowedAdminEmails()) {
+        const b = crypto.createHash("sha256").update(candidate).digest();
+        if (crypto.timingSafeEqual(a, b)) {
+            matched = candidate;
+        }
+    }
+    return matched;
+}
+
+export function checkAdminEmail(input: unknown): boolean {
+    return resolveAdminEmail(input) !== null;
 }
 
 /** Constant-time password check */
@@ -144,17 +168,28 @@ export async function bumpAdminSessionEpoch(): Promise<number> {
     return next;
 }
 
-/** Creates HMAC-SHA256 hash of a 6-digit OTP bound to challengeId + client IP hash */
-export function hashOtpChallenge(challengeId: string, otp: string, ipHash: string): string {
+/** Creates HMAC-SHA256 hash of a 6-digit OTP bound to challengeId + owner email + client IP hash */
+export function hashOtpChallenge(
+    challengeId: string,
+    otp: string,
+    ipHash: string,
+    email: string = ALLOWED_ADMIN_EMAIL,
+): string {
     return crypto
         .createHmac("sha256", getAdminSigningKey())
-        .update(`otp:${ALLOWED_ADMIN_EMAIL}:${challengeId}:${otp.trim()}:${ipHash}`)
+        .update(`otp:${email.trim().toLowerCase()}:${challengeId}:${otp.trim()}:${ipHash}`)
         .digest("hex");
 }
 
-export function verifyOtpHash(expectedHex: string, challengeId: string, otp: string, ipHash: string): boolean {
+export function verifyOtpHash(
+    expectedHex: string,
+    challengeId: string,
+    otp: string,
+    ipHash: string,
+    email: string = ALLOWED_ADMIN_EMAIL,
+): boolean {
     if (!/^\d{6}$/.test(otp.trim()) || !expectedHex) return false;
-    const actualHex = hashOtpChallenge(challengeId, otp.trim(), ipHash);
+    const actualHex = hashOtpChallenge(challengeId, otp.trim(), ipHash, email);
     if (actualHex.length !== expectedHex.length) return false;
     return crypto.timingSafeEqual(Buffer.from(actualHex, "utf8"), Buffer.from(expectedHex, "utf8"));
 }

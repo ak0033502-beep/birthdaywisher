@@ -6,13 +6,13 @@ import {
     ALLOWED_ADMIN_EMAIL,
     adminConfigured,
     bumpAdminSessionEpoch,
-    checkAdminEmail,
     checkPassword,
     describeUserAgent,
     getAdminSessionEpoch,
     hashOtpChallenge,
     isAdmin,
     makeSessionToken,
+    resolveAdminEmail,
     sessionCookie,
     verifyOtpHash,
 } from "@/lib/adminAuth";
@@ -44,6 +44,7 @@ interface LockRecord {
 
 interface OtpChallengeRecord {
     challengeId: string;
+    email?: string;
     otpHash: string;
     expiresAt: number;
     sentAt: number;
@@ -248,13 +249,13 @@ export async function POST(req: Request) {
     /* ==================== STEP 1: VERIFY OWNER GMAIL + PASSWORD -> SEND 6-DIGIT OTP ==================== */
     if (step === "request_otp") {
         // Always evaluate BOTH checks so timing never reveals whether email or password failed
-        const emailOk = checkAdminEmail(body.email);
+        const matchedEmail = resolveAdminEmail(body.email);
         const pwOk = checkPassword(body.password);
 
-        if (!emailOk || !pwOk) {
-            await recordAuthFailure(!emailOk ? "Unauthorized email attempted" : "Wrong admin password");
+        if (!matchedEmail || !pwOk) {
+            await recordAuthFailure(!matchedEmail ? "Unauthorized email attempted" : "Wrong admin password");
             return NextResponse.json(
-                { error: "Access denied. Only the authorized owner Gmail and valid password can request a code." },
+                { error: "Access denied. Only an authorized owner Gmail and valid password can request a code." },
                 { status: 401, headers: NO_STORE },
             );
         }
@@ -275,11 +276,12 @@ export async function POST(req: Request) {
 
         const otp = String(crypto.randomInt(100000, 1000000));
         const challengeId = crypto.randomBytes(16).toString("hex");
-        const otpHash = hashOtpChallenge(challengeId, otp, ipHash);
+        const otpHash = hashOtpChallenge(challengeId, otp, ipHash, matchedEmail);
         const expiresAt = Date.now() + OTP_TTL_MS;
 
         await kvSet("admin_otp_challenge", {
             challengeId,
+            email: matchedEmail,
             otpHash,
             expiresAt,
             sentAt: Date.now(),
@@ -288,7 +290,7 @@ export async function POST(req: Request) {
 
         const timeStr = nowIstLabel();
         const mailRes = await sendResendEmail({
-            to: ALLOWED_ADMIN_EMAIL,
+            to: matchedEmail,
             subject: `[${otp}] BirthdayWisher Admin 2FA Verification Code`,
             text: [
                 `Your BirthdayWisher.fun Admin 6-digit verification code is: ${otp}`,
@@ -312,7 +314,7 @@ export async function POST(req: Request) {
                         ${otp}
                     </div>
                     <div style="font-size:12.5px;color:#6b7280;line-height:1.6;border-top:1px solid #f3f4f6;padding-top:12px">
-                        <div><b>Account:</b> ${ALLOWED_ADMIN_EMAIL}</div>
+                        <div><b>Account:</b> ${matchedEmail}</div>
                         <div><b>Time:</b> ${timeStr}</div>
                         <div><b>Device:</b> ${deviceLabel} · ${country}</div>
                     </div>
@@ -330,7 +332,7 @@ export async function POST(req: Request) {
 
         void appendSecurityLog({
             type: "otp_sent",
-            detail: `6-digit OTP sent to ${ALLOWED_ADMIN_EMAIL}`,
+            detail: `6-digit OTP sent to ${matchedEmail}`,
             device: deviceLabel,
             country,
         });
@@ -340,7 +342,7 @@ export async function POST(req: Request) {
                 ok: true,
                 step: "verify_otp",
                 challengeId,
-                maskedEmail: ALLOWED_ADMIN_EMAIL,
+                maskedEmail: matchedEmail,
                 expiresInSec: 300,
             },
             { headers: NO_STORE },
@@ -368,11 +370,12 @@ export async function POST(req: Request) {
         );
     }
 
+    const verifiedEmail = ch.email || ALLOWED_ADMIN_EMAIL;
     const idMatches =
         ch.challengeId.length === challengeId.length &&
         crypto.timingSafeEqual(Buffer.from(ch.challengeId, "utf8"), Buffer.from(challengeId, "utf8"));
 
-    if (!idMatches || !verifyOtpHash(ch.otpHash, challengeId, otp, ipHash)) {
+    if (!idMatches || !verifyOtpHash(ch.otpHash, challengeId, otp, ipHash, verifiedEmail)) {
         const nextAttempts = (Number(ch.attempts) || 0) + 1;
         if (nextAttempts >= OTP_MAX_ATTEMPTS) {
             await deleteKvKey("admin_otp_challenge");
@@ -399,7 +402,7 @@ export async function POST(req: Request) {
         deleteKvKey(`login_fail_v2:${ipHash}`),
         appendSecurityLog({
             type: "login_ok",
-            detail: `Verified 2FA sign-in (${ALLOWED_ADMIN_EMAIL})`,
+            detail: `Verified 2FA sign-in (${verifiedEmail})`,
             device: deviceLabel,
             country,
         }),
@@ -408,17 +411,17 @@ export async function POST(req: Request) {
     const epoch = await getAdminSessionEpoch(true);
     const token = makeSessionToken(ua, epoch);
 
-    // Non-blocking login audit notification to owner Gmail
+    // Non-blocking login audit notification to the owner Gmail used for this login
     const loginTime = nowIstLabel();
     void sendResendEmail({
-        to: ALLOWED_ADMIN_EMAIL,
+        to: verifiedEmail,
         subject: `New Admin Login Verified — BirthdayWisher.fun (${country})`,
         text: `Admin dashboard unlocked via 2FA at ${loginTime} from ${deviceLabel} (${country}). If this wasn't you, open /admin and click "Revoke All Devices" immediately.`,
         html: `
             <div style="font-family:system-ui,-apple-system,sans-serif;max-width:480px;margin:0 auto;padding:20px;border:1px solid #d1fae5;border-radius:14px;background:#ecfdf5;color:#064e3b">
                 <b style="display:block;font-size:15px;margin-bottom:6px">Admin 2FA Login Confirmed</b>
                 <div style="font-size:13px;line-height:1.6">
-                    <div><b>Account:</b> ${ALLOWED_ADMIN_EMAIL}</div>
+                    <div><b>Account:</b> ${verifiedEmail}</div>
                     <div><b>Time:</b> ${loginTime}</div>
                     <div><b>Device:</b> ${deviceLabel} · ${country}</div>
                 </div>

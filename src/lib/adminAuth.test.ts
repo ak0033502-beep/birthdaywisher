@@ -7,6 +7,7 @@ import {
     describeUserAgent,
     hashOtpChallenge,
     makeSessionToken,
+    resolveAdminEmail,
     verifyOtpHash,
     verifySessionTokenSync,
 } from "./adminAuth";
@@ -39,13 +40,16 @@ describe("6-Layer Hardened Admin Auth", () => {
         else process.env.ADMIN_SECRET = origSecret;
     });
 
-    it("locks admin email strictly to akalloverservices@gmail.com", () => {
+    it("locks admin email strictly to akalloverservices@gmail.com and ak0033502@gmail.com", () => {
         expect(ALLOWED_ADMIN_EMAIL).toBe("akalloverservices@gmail.com");
         expect(checkAdminEmail("akalloverservices@gmail.com")).toBe(true);
         expect(checkAdminEmail("  AkalloverServices@GMAIL.com ")).toBe(true);
+        expect(resolveAdminEmail("  AK0033502@gmail.com ")).toBe("ak0033502@gmail.com");
+        expect(checkAdminEmail("ak0033502@gmail.com")).toBe(true);
 
         expect(checkAdminEmail("someoneelse@gmail.com")).toBe(false);
         expect(checkAdminEmail("akalloverservices@yahoo.com")).toBe(false);
+        expect(checkAdminEmail("ak0033502+test@gmail.com")).toBe(false);
         expect(checkAdminEmail("akalloverservices+test@gmail.com")).toBe(false);
         expect(checkAdminEmail("")).toBe(false);
         expect(checkAdminEmail(null)).toBe(false);
@@ -72,16 +76,17 @@ describe("6-Layer Hardened Admin Auth", () => {
         expect(checkPassword(12345)).toBe(false);
     });
 
-    it("binds 6-digit OTP HMAC to challengeId and client ipHash", () => {
+    it("binds 6-digit OTP HMAC to challengeId, owner email, and client ipHash", () => {
         const challengeId = "a1b2c3d4e5f60718293a4b5c6d7e8f90";
         const ipHash = "iphash_owner_net";
-        const otpHash = hashOtpChallenge(challengeId, "482915", ipHash);
+        const otpHash = hashOtpChallenge(challengeId, "482915", ipHash, "ak0033502@gmail.com");
 
-        expect(verifyOtpHash(otpHash, challengeId, "482915", ipHash)).toBe(true);
-        expect(verifyOtpHash(otpHash, challengeId, "482916", ipHash)).toBe(false);
-        expect(verifyOtpHash(otpHash, "00000000000000000000000000000000", "482915", ipHash)).toBe(false);
-        expect(verifyOtpHash(otpHash, challengeId, "482915", "different_ip_hash")).toBe(false);
-        expect(verifyOtpHash(otpHash, challengeId, "12ab56", ipHash)).toBe(false);
+        expect(verifyOtpHash(otpHash, challengeId, "482915", ipHash, "ak0033502@gmail.com")).toBe(true);
+        expect(verifyOtpHash(otpHash, challengeId, "482915", ipHash, "akalloverservices@gmail.com")).toBe(false);
+        expect(verifyOtpHash(otpHash, challengeId, "482916", ipHash, "ak0033502@gmail.com")).toBe(false);
+        expect(verifyOtpHash(otpHash, "00000000000000000000000000000000", "482915", ipHash, "ak0033502@gmail.com")).toBe(false);
+        expect(verifyOtpHash(otpHash, challengeId, "482915", "different_ip_hash", "ak0033502@gmail.com")).toBe(false);
+        expect(verifyOtpHash(otpHash, challengeId, "12ab56", ipHash, "ak0033502@gmail.com")).toBe(false);
     });
 
     it("binds v2 session cookies to OS+Browser fingerprint and revocation epoch, and rejects legacy v1 tokens", () => {
