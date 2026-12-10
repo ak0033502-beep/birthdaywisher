@@ -14,6 +14,7 @@ import {
     getOverview,
     getRecipient,
     getReviews,
+    getStorageAdminStats,
     getTodayIstYmd,
     getTraffic,
     getVaultAdminStats,
@@ -51,6 +52,7 @@ const TABS = [
     { id: "overview", t: "📊 Overview" },
     { id: "behavior", t: "🧭 Behavior & Live" },
     { id: "ai", t: "🧁 Cuppy AI" },
+    { id: "storage", t: "💾 Storage" },
     { id: "funnel", t: "🔁 Funnel" },
     { id: "wizard", t: "🧙 Wizard" },
     { id: "recipients", t: "💌 Recipients" },
@@ -143,6 +145,7 @@ export default async function AdminPage({
                     {tab === "overview" && <OverviewTab period={period} />}
                     {tab === "behavior" && <BehaviorTab period={period} />}
                     {tab === "ai" && <CuppyAiTab period={period} />}
+                    {tab === "storage" && <StorageTab period={period} />}
                     {tab === "funnel" && <FunnelTab period={period} />}
                     {tab === "wizard" && <WizardTab period={period} />}
                     {tab === "recipients" && <RecipientsTab period={period} />}
@@ -288,10 +291,10 @@ async function OverviewTab({ period }: { period: AdminPeriod }) {
                 />
             </Card>
 
-            {/* 4 Visual Founder Health & Free-Tier Quota Gauges */}
+            {/* Visual Founder Health & Free-Tier Quota Gauges */}
             <Card
                 title="💾 Free-Tier Quota & Growth Health Gauges"
-                sub="Instant visual check on Neon Postgres storage, Cloudinary media quota, Memory Vault spots, and Viral K-Factor."
+                sub="Instant visual check on Neon Postgres, Backblaze B2 + Cloudinary Dual-Cloud media quotas, Memory Vault spots, and Viral K-Factor."
                 wide
             >
                 <div className="adm-gauge-grid">
@@ -303,7 +306,18 @@ async function OverviewTab({ period }: { period: AdminPeriod }) {
                         tone="quota"
                     />
                     <GaugeMeter
-                        title="Cloudinary Credits"
+                        title="Backblaze B2 Primary"
+                        valueLabel={ops.b2Usage?.configured ? `${ops.b2Usage.storageMb.toFixed(1)} MB` : "Standby"}
+                        subLabel={
+                            ops.b2Usage?.configured
+                                ? `of 10,240 MB Free (${ops.b2Usage.usedPct.toFixed(1)}%) · ${fmt(ops.b2Usage.filesCount)} files · 0 video credits`
+                                : "Add B2_* env vars on Vercel to activate"
+                        }
+                        ratio={ops.b2Usage?.configured ? Math.min(1, ops.b2Usage.storageMb / 10240) : 0}
+                        tone="quota"
+                    />
+                    <GaugeMeter
+                        title="Cloudinary Failover"
                         valueLabel={ops.usage ? `${ops.usage.creditsUsedPct.toFixed(1)}%` : "—"}
                         subLabel={
                             ops.usage
@@ -950,7 +964,7 @@ async function WishesTab() {
                 <Kpi label="Deleted so far" value={w.deletedTotal} />
             </div>
             <div className="adm-grid">
-                <Card title="Cleanup & Cloudinary Auto-Saver" sub="Runs daily (/api/cleanup, 00:00 UTC): deletes expired wishes (>10 h opened or >7 d unopened) AND cleans abandoned wizard uploads in birthday_wishes/ older than 36 h.">
+                <Card title="Cleanup & Dual-Cloud Auto-Saver" sub="Runs daily (/api/cleanup, 00:00 UTC): deletes expired wishes (>10 h opened or >7 d unopened) AND cleans abandoned wizard uploads in birthday_wishes/ older than 36 h across Backblaze B2 + Cloudinary.">
                     <ul className="adm-facts">
                         <li><span>Last run</span><b>{w.lastCleanup ? when(lc?.at || w.lastCleanup.updated_at) : "never recorded"}</b></li>
                         <li><span>Expired wishes deleted</span><b>{lc?.error ? <span className="bad">error</span> : fmt(lc?.deleted ?? 0)}</b></li>
@@ -961,16 +975,37 @@ async function WishesTab() {
                     </ul>
                     <CleanupButton />
                 </Card>
-                <Card title="Cloudinary storage" sub="Photos, videos and voice notes.">
-                    {w.usage ? (
-                        <ul className="adm-facts">
-                            <li><span>Plan</span><b>{w.usage.plan || "—"}</b></li>
-                            <li><span>Credits used</span><b className={w.usage.creditsUsedPct >= 80 ? "bad" : ""}>{w.usage.creditsUsedPct.toFixed(1)}%</b></li>
-                            <li><span>Storage</span><b>{fmt(w.usage.storageMb)} MB</b></li>
-                            <li><span>Bandwidth (this cycle)</span><b>{fmt(w.usage.bandwidthMb)} MB</b></li>
-                            <li><span>Media files in active wishes</span><b>{fmt(w.activeMedia)}</b></li>
-                        </ul>
-                    ) : <p className="adm-empty">Usage not available (check Cloudinary keys).</p>}
+                <Card title="Backblaze B2 + Cloudinary Dual-Cloud" sub="Primary Backblaze B2 (10 GB free, 0 video transform cost) with automatic instant failover to Cloudinary.">
+                    <ul className="adm-facts">
+                        <li>
+                            <span>Backblaze B2 (Primary)</span>
+                            <b>
+                                {w.b2Usage?.configured
+                                    ? `✅ Active (${w.b2Usage.bucketName})`
+                                    : "⚠️ Standby (add B2_* env vars)"}
+                            </b>
+                        </li>
+                        {w.b2Usage?.configured && (
+                            <>
+                                <li>
+                                    <span>B2 Storage used</span>
+                                    <b>{w.b2Usage.storageMb.toFixed(1)} / {fmt(w.b2Usage.freeLimitMb)} MB ({w.b2Usage.usedPct.toFixed(1)}%)</b>
+                                </li>
+                                <li><span>B2 Active files</span><b>{fmt(w.b2Usage.filesCount)}</b></li>
+                                <li><span>B2 Video/Voice credit cost</span><b>0 credits (₹0)</b></li>
+                            </>
+                        )}
+                        {w.usage ? (
+                            <>
+                                <li><span>Cloudinary Failover Plan</span><b>{w.usage.plan || "Free"}</b></li>
+                                <li><span>Cloudinary Credits used</span><b className={w.usage.creditsUsedPct >= 80 ? "bad" : ""}>{w.usage.creditsUsedPct.toFixed(1)}%</b></li>
+                                <li><span>Cloudinary Storage · Bandwidth</span><b>{fmt(w.usage.storageMb)} MB · {fmt(w.usage.bandwidthMb)} MB</b></li>
+                            </>
+                        ) : (
+                            <li><span>Cloudinary Failover</span><b>Check Cloudinary keys</b></li>
+                        )}
+                        <li><span>Media files in active wishes</span><b>{fmt(w.activeMedia)}</b></li>
+                    </ul>
                 </Card>
             </div>
             <Card
@@ -1463,6 +1498,326 @@ async function CuppyAiTab({ period }: { period: AdminPeriod }) {
                     empty="No Cuppy AI reviews submitted yet—ratings appear here as creators rate Cuppy inside /create."
                 />
             </Card>
+        </>
+    );
+}
+
+/* ---------------- 12. Dedicated Storage & Dual-Cloud Command Center ---------------- */
+async function StorageTab({ period }: { period: AdminPeriod }) {
+    const s = await getStorageAdminStats(period);
+    const b2 = s.b2;
+    const cl = s.cloudinary;
+    const lc = s.lastCleanup?.v;
+
+    const fmtSize = (bytes: number) => {
+        if (bytes >= 1048576) return `${(bytes / 1048576).toFixed(2)} MB`;
+        if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
+        return `${bytes} B`;
+    };
+
+    const agoStr = (ts: number) => {
+        if (!ts) return "—";
+        const sec = Math.max(0, Math.round((Date.now() - ts) / 1000));
+        if (sec < 60) return `${sec}s ago`;
+        if (sec < 3600) return `${Math.floor(sec / 60)}m ago`;
+        if (sec < 86400) return `${Math.floor(sec / 3600)}h ago`;
+        return `${Math.floor(sec / 86400)}d ago`;
+    };
+
+    const kindBadge = (k: "photo" | "video" | "voice" | "other") => {
+        const map = {
+            photo: { label: "🖼️ Photo", color: "#0284c7" },
+            video: { label: "🎬 Video", color: "#7C5CFF" },
+            voice: { label: "🎙️ Voice Note", color: "#FF5C8A" },
+            other: { label: "📄 File", color: "#64748b" },
+        }[k];
+        return (
+            <span
+                style={{
+                    display: "inline-block",
+                    padding: "2px 9px",
+                    borderRadius: 999,
+                    fontSize: 11.5,
+                    fontWeight: 800,
+                    background: `${map.color}18`,
+                    color: map.color,
+                    border: `1px solid ${map.color}44`,
+                    whiteSpace: "nowrap",
+                }}
+            >
+                {map.label}
+            </span>
+        );
+    };
+
+    const statusBadge = (st: "active_wish" | "draft_grace" | "orphan_queued") => {
+        if (st === "active_wish") {
+            return <span style={{ color: "#10b981", fontWeight: 800, fontSize: 12 }}>✅ Linked to Active Wish</span>;
+        }
+        if (st === "draft_grace") {
+            return <span style={{ color: "#f59e0b", fontWeight: 700, fontSize: 12 }}>📝 Draft Grace (&lt;36h)</span>;
+        }
+        return <span style={{ color: "#ef4444", fontWeight: 700, fontSize: 12 }}>🧹 Queued for Auto-Cleanup</span>;
+    };
+
+    const cloudPct = cl.configured ? Math.min(100, cl.creditsUsedPct) : 0;
+
+    return (
+        <>
+            {getLastAdminDbError() && (
+                <Card
+                    title="⚠️ Database Connection / Quota Paused (Your Data Is 100% Safe)"
+                    sub="Neon returned a quota or connection error, so metrics temporarily display 0 until Neon compute resumes."
+                    wide
+                >
+                    <p style={{ margin: 0, fontSize: 13.5, lineHeight: 1.5, color: "#fca5a5", fontWeight: 700 }}>
+                        {getLastAdminDbError()}
+                    </p>
+                </Card>
+            )}
+
+            {/* 1. Top 6 Storage & Cloud KPIs */}
+            <div className="adm-kpis">
+                <Kpi
+                    label="Backblaze B2 (Primary)"
+                    value={b2.configured ? `${b2.storageMb.toFixed(1)} MB` : "Standby"}
+                    hint={b2.configured ? `${fmt(b2.freeRemainingMb)} MB free of 10 GB` : "add B2_* env vars"}
+                />
+                <Kpi
+                    label="B2 Files Stored"
+                    value={b2.filesCount}
+                    hint={`+${fmt(b2.todayFiles)} uploaded today (${b2.todayMb.toFixed(1)} MB)`}
+                />
+                <Kpi
+                    label="Cloudinary Credits"
+                    value={cl.configured ? `${cl.creditsUsed.toFixed(2)} / ${cl.creditsLimit}` : "—"}
+                    hint={cl.configured ? `${cl.creditsRemaining.toFixed(2)} credits left (${(100 - cl.creditsUsedPct).toFixed(1)}%)` : "check Cloudinary keys"}
+                />
+                <Kpi
+                    label="Active Media Wishes"
+                    value={`${fmt(s.wishes.b2Wishes)} B2 · ${fmt(s.wishes.cloudinaryWishes)} CL`}
+                    hint={`${fmt(s.wishes.activeMediaItems)} live files across ${fmt(s.wishes.activeTotal)} wishes`}
+                />
+                <Kpi
+                    label="Neon Postgres DB"
+                    value={`${s.neon.usedMb.toFixed(1)} MB`}
+                    hint={`of ${s.neon.limitMb} MB free (${s.neon.usedPct.toFixed(1)}%)`}
+                />
+                <Kpi
+                    label={`Upload Fails (${period.label})`}
+                    value={s.uploads.fails}
+                    hint={`${fmt(s.wishes.periodMediaItems)} media items saved in period`}
+                />
+            </div>
+
+            {/* 2. Three Visual Quota Health Gauges */}
+            <Card
+                title="🛡️ Dual-Cloud Media + Database Free-Tier Quota Gauges"
+                sub="Live Routing: New Photos, Videos & Voice Notes upload directly to Backblaze B2 (0 video transformation credits) and automatically fail over to Cloudinary if B2 is ever unavailable."
+                wide
+            >
+                <div className="adm-gauge-grid">
+                    <GaugeMeter
+                        title="Backblaze B2 Storage (10 GB Free)"
+                        valueLabel={b2.configured ? `${b2.storageMb.toFixed(1)} MB` : "Standby"}
+                        subLabel={
+                            b2.configured
+                                ? `${b2.usedPct.toFixed(1)}% of 10,240 MB · 1,024 MB/day free download · 0 transform credits`
+                                : "Paste B2_* env vars in Vercel to activate"
+                        }
+                        ratio={b2.configured ? Math.min(1, b2.storageMb / Math.max(1, b2.freeLimitMb)) : 0}
+                        tone="quota"
+                    />
+                    <GaugeMeter
+                        title="Cloudinary Credits (25 Rolling 30d)"
+                        valueLabel={cl.configured ? `${cl.creditsUsedPct.toFixed(1)}%` : "—"}
+                        subLabel={
+                            cl.configured
+                                ? `${cl.creditsUsed.toFixed(2)} / ${cl.creditsLimit} credits · Standby failover & legacy wishes`
+                                : "Check Cloudinary API keys"
+                        }
+                        ratio={cl.configured ? Math.min(1, cl.creditsUsedPct / 100) : 0}
+                        tone="quota"
+                    />
+                    <GaugeMeter
+                        title="Neon Postgres Storage (512 MB Free)"
+                        valueLabel={`${s.neon.usedMb.toFixed(1)} MB`}
+                        subLabel={`${s.neon.usedPct.toFixed(1)}% of ${s.neon.limitMb} MB · ${fmt(s.wishes.allTimeDeletedWishes)} expired wishes cleaned`}
+                        ratio={Math.min(1, s.neon.usedMb / Math.max(1, s.neon.limitMb))}
+                        tone="quota"
+                    />
+                    <GaugeMeter
+                        title="Cloudinary Credits Saved by B2"
+                        valueLabel={`+${b2.estCreditsSaved.toFixed(2)} cr`}
+                        subLabel={`${fmt(b2.byType.videos.count + b2.byType.voice.count)} videos/voices stored at ₹0 processing tax`}
+                        ratio={Math.min(1, b2.estCreditsSaved / 10)}
+                        tone="growth"
+                    />
+                </div>
+            </Card>
+
+            {/* 3. Deep Side-by-Side Breakdown: Backblaze B2 vs Cloudinary 3-Bucket Math */}
+            <div className="adm-grid">
+                <Card
+                    title={`🟦 Backblaze B2 Live Breakdown (${b2.bucketName})`}
+                    sub="Primary cloud for all new photos, videos & voice notes — cardless $0 Free Tier with 7-day auto-refreshed signed streaming."
+                >
+                    {b2.configured ? (
+                        <>
+                            <ul className="adm-facts" style={{ marginBottom: 14 }}>
+                                <li><span>Status & Security</span><b>✅ Active Primary · Private + 7d Signed</b></li>
+                                <li><span>Storage Used</span><b>{b2.storageMb.toFixed(1)} MB / {fmt(b2.freeLimitMb)} MB ({b2.usedPct.toFixed(1)}%)</b></li>
+                                <li><span>Free Space Remaining</span><b>{fmt(b2.freeRemainingMb)} MB</b></li>
+                                <li><span>Uploaded Today (IST)</span><b>{fmt(b2.todayFiles)} files ({b2.todayMb.toFixed(1)} MB)</b></li>
+                                <li><span>Free Download Cap</span><b>1,024 MB / day (~30 GB / month)</b></li>
+                                <li><span>Video / Voice Transform Cost</span><b>0 credits (₹0 forever)</b></li>
+                            </ul>
+                            <Table
+                                head={["Media Type in B2", "Live Files", "Stored Size", "Transform Tax"]}
+                                rows={[
+                                    ["🖼️ Photos (JPG/PNG/WebP)", fmt(b2.byType.photos.count), `${b2.byType.photos.mb.toFixed(1)} MB`, "0 cr"],
+                                    ["🎬 Videos (MP4/MOV/WebM)", fmt(b2.byType.videos.count), `${b2.byType.videos.mb.toFixed(1)} MB`, "0 cr"],
+                                    ["🎙️ Voice Notes (Audio)", fmt(b2.byType.voice.count), `${b2.byType.voice.mb.toFixed(1)} MB`, "0 cr"],
+                                    ...(b2.byType.other.count > 0
+                                        ? [["📄 Other Files", fmt(b2.byType.other.count), `${b2.byType.other.mb.toFixed(1)} MB`, "0 cr"]]
+                                        : []),
+                                ]}
+                            />
+                        </>
+                    ) : (
+                        <p className="adm-empty">
+                            Backblaze B2 is in standby. Paste the 5 <code>B2_*</code> environment variables into Vercel Settings → Environment Variables and redeploy to activate.
+                        </p>
+                    )}
+                </Card>
+
+                <Card
+                    title={`☁️ Cloudinary Exact 25-Credit Breakdown (${cl.plan} Plan)`}
+                    sub="Instant failover cloud + hosts earlier active wishes. Storage drops immediately on delete; Bandwidth & Transforms roll off after 30 days."
+                >
+                    {cl.configured ? (
+                        <>
+                            <div style={{ marginBottom: 12 }}>
+                                <div style={{ height: 10, borderRadius: 999, background: "rgba(124,92,255,0.13)", overflow: "hidden" }}>
+                                    <div
+                                        style={{
+                                            width: `${Math.max(cloudPct > 0 ? 2 : 0, cloudPct)}%`,
+                                            height: "100%",
+                                            borderRadius: 999,
+                                            background: cloudPct >= 85 ? "#e11d48" : "linear-gradient(90deg, #2ED8B6, #7C5CFF, #FF5C8A)",
+                                        }}
+                                    />
+                                </div>
+                            </div>
+                            <Table
+                                head={["Credit Bucket", "Raw Usage", "Credits Used", "How It Decreases"]}
+                                rows={[
+                                    [
+                                        <b key="s">1. Managed Storage</b>,
+                                        `${fmt(cl.storageMb)} MB`,
+                                        <b>{cl.storageCredits.toFixed(2)} cr</b>,
+                                        "Drops instantly on delete",
+                                    ],
+                                    [
+                                        <b key="b">2. Viewing Bandwidth (30d)</b>,
+                                        `${fmt(cl.bandwidthMb)} MB`,
+                                        <b>{cl.bandwidthCredits.toFixed(2)} cr</b>,
+                                        "30-day rolling window",
+                                    ],
+                                    [
+                                        <b key="t">3. Video/Image Transforms (30d)</b>,
+                                        `${fmt(cl.transformUnits)} units`,
+                                        <b>{cl.transformCredits.toFixed(2)} cr</b>,
+                                        "30-day rolling (0 on B2!)",
+                                    ],
+                                ]}
+                            />
+                            <ul className="adm-facts" style={{ marginTop: 12, marginBottom: 0 }}>
+                                <li>
+                                    <span>Total Credits Used</span>
+                                    <b className={cl.creditsUsedPct >= 85 ? "bad" : ""}>
+                                        {cl.creditsUsed.toFixed(2)} / {cl.creditsLimit} ({cl.creditsUsedPct.toFixed(1)}%)
+                                    </b>
+                                </li>
+                                <li><span>Credits Remaining</span><b>{cl.creditsRemaining.toFixed(2)} credits free</b></li>
+                                <li><span>Stored Objects · CDN Requests</span><b>{fmt(cl.objectsCount)} files · {fmt(cl.requestsCount)} reqs</b></li>
+                                <li><span>Last Meter Sync</span><b>{cl.lastUpdated || "Live"}</b></li>
+                            </ul>
+                        </>
+                    ) : (
+                        <p className="adm-empty">Cloudinary usage unavailable (check CLOUDINARY_API_KEY / SECRET).</p>
+                    )}
+                </Card>
+            </div>
+
+            {/* 4. Recent Backblaze B2 Uploads Log (Privacy-Safe) */}
+            <Card
+                title="🕒 Recent Backblaze B2 Uploads Log (Last 25 Live Files — Privacy-Safe)"
+                sub="Every photo, video, and voice note uploaded to Backblaze B2 with exact IST time, media type, size, and self-destruct lifecycle state (masked keys, zero private content shown)."
+                wide
+            >
+                <Table
+                    head={["Uploaded (IST)", "Media Type", "MIME Format", "File Size", "Masked B2 Key", "Lifecycle Status"]}
+                    rows={b2.recentFiles.map((f) => [
+                        <span key="t" style={{ whiteSpace: "nowrap" }}>
+                            <b>{when(f.uploadedIso)}</b>{" "}
+                            <small style={{ opacity: 0.7 }}>({agoStr(f.uploadTs)})</small>
+                        </span>,
+                        kindBadge(f.kind),
+                        <code key="m">{f.contentType}</code>,
+                        <b key="sz">{fmtSize(f.sizeBytes)}</b>,
+                        <code key="k">{f.maskedKey}</code>,
+                        statusBadge(f.status),
+                    ])}
+                    empty="No files stored in Backblaze B2 yet — upload a photo, video, or voice note in /create to see it appear here instantly!"
+                />
+            </Card>
+
+            {/* 5. Auto-Cleanup Space Saver + Neon DB Table Sizes & Upload Errors */}
+            <div className="adm-grid">
+                <Card
+                    title="🧹 10-Hour Self-Destruct & Daily Dual-Cloud Cleanup"
+                    sub="Runs automatically at 5:30 AM IST (/api/cleanup) + hourly background sweep: permanently purges expired wishes (>10h opened or >7d unopened) and >36h abandoned wizard uploads across BOTH Backblaze B2 & Cloudinary."
+                >
+                    <ul className="adm-facts">
+                        <li><span>Last automatic cleanup</span><b>{s.lastCleanup ? when(lc?.at || s.lastCleanup.updated_at) : "never recorded"}</b></li>
+                        <li><span>Expired wishes destroyed (last run)</span><b>{lc?.error ? <span className="bad">error</span> : fmt(lc?.deleted ?? 0)}</b></li>
+                        <li><span>Orphan files purged (last run)</span><b>{lc?.orphanMedia !== undefined ? `${fmt(lc.orphanMedia)} files (${lc.freedMb ?? 0} MB freed)` : "—"}</b></li>
+                        <li><span>Expiring within ~2 hours</span><b>{fmt(s.wishes.expiring2h)} wishes</b></li>
+                        <li><span>Waiting for next sweep</span><b>{fmt(s.wishes.waitingCleanup)} wishes</b></li>
+                        <li><span>Protected in Memory Vault</span><b>{fmt(s.wishes.vaultWishes)} wishes</b></li>
+                        <li><span>Media uploaded ({period.label})</span><b>{fmt(s.wishes.periodMediaItems)} files ({fmt(s.wishes.periodVoiceWishes)} voice notes)</b></li>
+                    </ul>
+                    <CleanupButton />
+                </Card>
+
+                <Card
+                    title={`🗄️ Neon Postgres Table Sizes & Upload Network Errors (${period.label})`}
+                    sub={`Total Database Size: ${s.neon.usedMb.toFixed(1)} MB / ${s.neon.limitMb} MB (${s.neon.usedPct.toFixed(1)}% used)`}
+                >
+                    <Table
+                        head={["Postgres Table", "Est. Rows", "Disk Size"]}
+                        rows={s.neon.tables.map((t) => [
+                            <code key="n">{t.name}</code>,
+                            fmt(t.rows),
+                            <b>{t.mb.toFixed(2)} MB</b>,
+                        ])}
+                        empty="No table stats available."
+                    />
+                    {s.uploads.failReasons.length > 0 && (
+                        <div style={{ marginTop: 14 }}>
+                            <div style={{ fontSize: 12, fontWeight: 800, marginBottom: 6, opacity: 0.8 }}>
+                                Client Network Upload Drops ({period.label}):
+                            </div>
+                            <Bars
+                                items={s.uploads.failReasons}
+                                max={Math.max(1, ...s.uploads.failReasons.map((x) => x.n))}
+                                color="#f59e0b"
+                            />
+                        </div>
+                    )}
+                </Card>
+            </div>
         </>
     );
 }

@@ -6,6 +6,7 @@ import "@/lib/netFix";
 import { sql } from "@vercel/postgres";
 import { v2 as cloudinary } from "cloudinary";
 import { ensureAnalytics, kvGet, ledgerWishCreated } from "@/lib/analytics";
+import { getB2DetailedTelemetry, getB2UsageSummary, type B2UsageSummary } from "@/lib/b2Storage";
 import { ensureReviewsTable } from "@/lib/reviews";
 import { ensureDb } from "@/lib/db";
 import { getCuppyConfig } from "@/lib/cuppyConfig";
@@ -771,6 +772,12 @@ export async function getWishOps(includeUsage = true) {
     ]);
     type CloudUsage = { storageMb: number; bandwidthMb: number; creditsUsedPct: number; plan: string };
     let usage: CloudUsage | null = null;
+    let b2Usage: B2UsageSummary | null = null;
+    try {
+        if (includeUsage) {
+            b2Usage = await getB2UsageSummary();
+        }
+    } catch (e) { console.error("[admin] b2 usage failed", e); }
     try {
         if (includeUsage && process.env.CLOUDINARY_API_SECRET) {
             const gCloud = globalThis as unknown as {
@@ -779,14 +786,31 @@ export async function getWishOps(includeUsage = true) {
             if (gCloud.__bwCloudUsage && Date.now() - gCloud.__bwCloudUsage.at < 5 * 60 * 1000) {
                 usage = gCloud.__bwCloudUsage.val;
             } else {
-                const u = await cloudinary.api.usage();
-                usage = {
-                    storageMb: Math.round(num(u.storage?.usage) / 1048576),
-                    bandwidthMb: Math.round(num(u.bandwidth?.usage) / 1048576),
-                    creditsUsedPct: num(u.credits?.used_percent),
-                    plan: str(u.plan),
-                };
-                gCloud.__bwCloudUsage = { val: usage, at: Date.now() };
+                let cname = (process.env.CLOUDINARY_CLOUD_NAME || process.env.NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME || "").trim();
+                if (!cname) {
+                    const sample = await safe(
+                        () => sql`SELECT data::text AS txt FROM wishes WHERE data::text LIKE '%res.cloudinary.com/%' LIMIT 1`,
+                        { rows: [] as Row[] } as never,
+                        "ops.cloudName",
+                    );
+                    const m = str(sample.rows[0]?.txt).match(/res\.cloudinary\.com\/([a-z0-9_-]+)\//i);
+                    if (m) cname = m[1];
+                }
+                if (cname && process.env.CLOUDINARY_API_KEY) {
+                    cloudinary.config({
+                        cloud_name: cname,
+                        api_key: process.env.CLOUDINARY_API_KEY,
+                        api_secret: process.env.CLOUDINARY_API_SECRET,
+                    });
+                    const u = await cloudinary.api.usage();
+                    usage = {
+                        storageMb: Math.round(num(u.storage?.usage) / 1048576),
+                        bandwidthMb: Math.round(num(u.bandwidth?.usage) / 1048576),
+                        creditsUsedPct: num(u.credits?.used_percent),
+                        plan: str(u.plan),
+                    };
+                    gCloud.__bwCloudUsage = { val: usage, at: Date.now() };
+                }
             }
         }
     } catch (e) { console.error("[admin] cloudinary usage failed", e); }
@@ -813,7 +837,7 @@ export async function getWishOps(includeUsage = true) {
     return {
         active: num(a.n), unopened: num(a.unopened), opened: num(a.opened), vaultSaved: num(a.vault_saved), expiringSoon: num(a.expiring2h) + num(a.expiring_unopened),
         overdue: num(a.overdue), waitingCleanup: num(a.waiting_cleanup), oldestUnopened: str(a.oldest_unopened), slugs: num(a.slugs),
-        deletedTotal: num(l.deleted), activeMedia: num(l.media), lastCleanup, usage, recent,
+        deletedTotal: num(l.deleted), activeMedia: num(l.media), lastCleanup, usage, b2Usage, recent,
     };
 }
 
@@ -2131,5 +2155,237 @@ export async function getBehaviorExplorer(periodArg: AdminPeriodArg) {
             medSecs: Number((s.medMs / 1000).toFixed(1)),
             exits: exitMap.get(s.key) || 0,
         })),
+    };
+}
+
+/* ======================= 13. Storage & Dual-Cloud Command Center ======================= */
+export interface CloudinaryDetailedUsage {
+    configured: boolean;
+    cloudName: string;
+    plan: string;
+    lastUpdated: string;
+    creditsUsed: number;
+    creditsLimit: number;
+    creditsRemaining: number;
+    creditsUsedPct: number;
+    storageMb: number;
+    storageCredits: number;
+    bandwidthMb: number;
+    bandwidthCredits: number;
+    transformUnits: number;
+    transformCredits: number;
+    objectsCount: number;
+    requestsCount: number;
+}
+
+export async function getStorageAdminStats(periodArg: AdminPeriodArg) {
+    const p = resolveAdminPeriod(periodArg);
+    await ensureDb().catch(() => {});
+    await ensureAnalytics().catch(() => {});
+
+    const [
+        activeWishSplit,
+        activePayloadRows,
+        ledgerMedia,
+        uploadHealth,
+        uploadFailReasons,
+        neonDbSize,
+        neonTables,
+        lastCleanup,
+    ] = await Promise.all([
+        safe(
+            () => sql`
+                SELECT
+                    COUNT(*)::int AS active_wishes,
+                    COUNT(*) FILTER (WHERE data::text LIKE '%backblazeb2.com/file/%')::int AS b2_wishes,
+                    COUNT(*) FILTER (WHERE data::text LIKE '%res.cloudinary.com/%')::int AS cloudinary_wishes,
+                    COUNT(*) FILTER (WHERE keep_until IS NOT NULL AND keep_until > NOW())::int AS vault_wishes,
+                    COUNT(*) FILTER (WHERE (keep_until IS NULL OR keep_until < NOW()) AND opened_at IS NOT NULL AND opened_at < NOW() - INTERVAL '8 hours')::int AS expiring_2h,
+                    COUNT(*) FILTER (WHERE (keep_until IS NULL OR keep_until < NOW()) AND ((opened_at IS NOT NULL AND opened_at < NOW() - INTERVAL '10 hours') OR (opened_at IS NULL AND created_at < NOW() - INTERVAL '7 days')))::int AS waiting_cleanup
+                FROM wishes
+            `,
+            { rows: [] as Row[] } as never,
+            "storage.wishSplit",
+        ),
+        safe(
+            () => sql`SELECT data::text AS txt FROM wishes`,
+            { rows: [] as Row[] } as never,
+            "storage.activePayloads",
+        ),
+        safe(
+            () => sql`
+                SELECT
+                    COALESCE(SUM(media_count) FILTER (WHERE deleted_at IS NULL), 0)::int AS active_media_items,
+                    COALESCE(SUM(media_count) FILTER (WHERE created_at >= ${p.startIso}::timestamptz AND created_at < ${p.endIso}::timestamptz), 0)::int AS period_media_items,
+                    COUNT(*) FILTER (WHERE media_count > 0 AND created_at >= ${p.startIso}::timestamptz AND created_at < ${p.endIso}::timestamptz)::int AS period_media_wishes,
+                    COUNT(*) FILTER (WHERE has_voice = TRUE AND created_at >= ${p.startIso}::timestamptz AND created_at < ${p.endIso}::timestamptz)::int AS period_voice_wishes,
+                    COALESCE(SUM(media_count) FILTER (WHERE (created_at AT TIME ZONE 'Asia/Kolkata')::date = (NOW() AT TIME ZONE 'Asia/Kolkata')::date), 0)::int AS today_media_items,
+                    COUNT(*) FILTER (WHERE has_voice = TRUE AND (created_at AT TIME ZONE 'Asia/Kolkata')::date = (NOW() AT TIME ZONE 'Asia/Kolkata')::date)::int AS today_voice_wishes,
+                    COUNT(*) FILTER (WHERE deleted_at IS NOT NULL)::int AS all_time_deleted_wishes
+                FROM wish_ledger
+            `,
+            { rows: [] as Row[] } as never,
+            "storage.ledgerMedia",
+        ),
+        safe(
+            () => sql`
+                SELECT
+                    COUNT(*) FILTER (WHERE name = 'upload_fail')::int AS upload_fails,
+                    COUNT(*) FILTER (WHERE name = 'wizard_create_ok')::int AS wishes_created
+                FROM site_events
+                WHERE ts >= ${p.startIso}::timestamptz AND ts < ${p.endIso}::timestamptz
+                  AND name IN ('upload_fail', 'wizard_create_ok')
+            `,
+            { rows: [] as Row[] } as never,
+            "storage.uploadHealth",
+        ),
+        safe(
+            () => sql`
+                SELECT COALESCE(props->>'reason', 'Network error') AS key, COUNT(*)::int AS n
+                FROM site_events
+                WHERE name = 'upload_fail'
+                  AND ts >= ${p.startIso}::timestamptz AND ts < ${p.endIso}::timestamptz
+                GROUP BY 1 ORDER BY 2 DESC LIMIT 6
+            `,
+            { rows: [] as Row[] } as never,
+            "storage.failReasons",
+        ),
+        safe(
+            () => sql`SELECT pg_database_size(current_database())::bigint AS bytes`,
+            { rows: [] as Row[] } as never,
+            "storage.neonSize",
+        ),
+        safe(
+            () => sql`
+                SELECT relname AS name,
+                       pg_total_relation_size(relid)::bigint AS bytes,
+                       n_live_tup::bigint AS rows
+                FROM pg_stat_user_tables
+                ORDER BY pg_total_relation_size(relid) DESC
+                LIMIT 6
+            `,
+            { rows: [] as Row[] } as never,
+            "storage.neonTables",
+        ),
+        safe(
+            () => kvGet<{ deleted?: number; orphanMedia?: number; freedMb?: number; prunedEvents?: number; at?: string; error?: string }>("last_cleanup"),
+            null,
+            "storage.lastCleanup",
+        ),
+    ]);
+
+    const allActiveJson = activePayloadRows.rows.map((r) => str(r.txt)).join("\n");
+    const b2 = await getB2DetailedTelemetry(allActiveJson);
+
+    let cloudName = (process.env.CLOUDINARY_CLOUD_NAME || process.env.NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME || "").trim();
+    if (!cloudName) {
+        const m = allActiveJson.match(/res\.cloudinary\.com\/([a-z0-9_-]+)\//i);
+        if (m) cloudName = m[1];
+    }
+
+    let cloud: CloudinaryDetailedUsage = {
+        configured: Boolean(cloudName && process.env.CLOUDINARY_API_KEY && process.env.CLOUDINARY_API_SECRET),
+        cloudName: cloudName || "—",
+        plan: "Free",
+        lastUpdated: "",
+        creditsUsed: 0,
+        creditsLimit: 25,
+        creditsRemaining: 25,
+        creditsUsedPct: 0,
+        storageMb: 0,
+        storageCredits: 0,
+        bandwidthMb: 0,
+        bandwidthCredits: 0,
+        transformUnits: 0,
+        transformCredits: 0,
+        objectsCount: 0,
+        requestsCount: 0,
+    };
+
+    if (cloud.configured) {
+        const gDet = globalThis as unknown as {
+            __bwCloudDetailed?: { val: CloudinaryDetailedUsage; at: number };
+        };
+        if (gDet.__bwCloudDetailed && Date.now() - gDet.__bwCloudDetailed.at < 3 * 60 * 1000) {
+            cloud = gDet.__bwCloudDetailed.val;
+        } else {
+            try {
+                cloudinary.config({
+                    cloud_name: cloudName,
+                    api_key: process.env.CLOUDINARY_API_KEY,
+                    api_secret: process.env.CLOUDINARY_API_SECRET,
+                });
+                const u = await cloudinary.api.usage();
+                const storageBytes = num(u.storage?.usage);
+                const bandwidthBytes = num(u.bandwidth?.usage);
+                const creditsUsed = Number(u.credits?.usage ?? 0);
+                const creditsLimit = Math.max(1, Number(u.credits?.limit ?? 25));
+                cloud = {
+                    configured: true,
+                    cloudName,
+                    plan: str(u.plan) || "Free",
+                    lastUpdated: str(u.last_updated),
+                    creditsUsed: Math.round(creditsUsed * 100) / 100,
+                    creditsLimit,
+                    creditsRemaining: Math.max(0, Math.round((creditsLimit - creditsUsed) * 100) / 100),
+                    creditsUsedPct: Math.round(num(u.credits?.used_percent) * 100) / 100,
+                    storageMb: Math.round((storageBytes / 1048576) * 10) / 10,
+                    storageCredits: Math.round((storageBytes / 1073741824) * 100) / 100,
+                    bandwidthMb: Math.round((bandwidthBytes / 1048576) * 10) / 10,
+                    bandwidthCredits: Math.round((bandwidthBytes / 1073741824) * 100) / 100,
+                    transformUnits: num(u.transformations?.usage),
+                    transformCredits: Math.round(Number(u.transformations?.credits_usage ?? 0) * 100) / 100,
+                    objectsCount: num(u.objects?.usage),
+                    requestsCount: num(u.requests),
+                };
+                gDet.__bwCloudDetailed = { val: cloud, at: Date.now() };
+            } catch (e) {
+                console.error("[admin] detailed cloudinary usage failed:", e);
+            }
+        }
+    }
+
+    const ws = activeWishSplit.rows[0] || {};
+    const lm = ledgerMedia.rows[0] || {};
+    const uh = uploadHealth.rows[0] || {};
+    const neonBytes = Number(neonDbSize.rows[0]?.bytes ?? 0);
+    const neonUsedMb = Math.round((neonBytes / 1048576) * 10) / 10;
+    const neonLimitMb = 512;
+
+    return {
+        period: p,
+        b2,
+        cloudinary: cloud,
+        wishes: {
+            activeTotal: num(ws.active_wishes),
+            b2Wishes: num(ws.b2_wishes),
+            cloudinaryWishes: num(ws.cloudinary_wishes),
+            vaultWishes: num(ws.vault_wishes),
+            expiring2h: num(ws.expiring_2h),
+            waitingCleanup: num(ws.waiting_cleanup),
+            activeMediaItems: num(lm.active_media_items),
+            periodMediaItems: num(lm.period_media_items),
+            periodMediaWishes: num(lm.period_media_wishes),
+            periodVoiceWishes: num(lm.period_voice_wishes),
+            todayMediaItems: num(lm.today_media_items),
+            todayVoiceWishes: num(lm.today_voice_wishes),
+            allTimeDeletedWishes: num(lm.all_time_deleted_wishes),
+        },
+        uploads: {
+            fails: num(uh.upload_fails),
+            wishesCreated: num(uh.wishes_created),
+            failReasons: counts(uploadFailReasons.rows),
+        },
+        neon: {
+            usedMb: neonUsedMb,
+            limitMb: neonLimitMb,
+            usedPct: Math.round((neonUsedMb / neonLimitMb) * 1000) / 10,
+            tables: neonTables.rows.map((r) => ({
+                name: str(r.name),
+                mb: Math.round((Number(r.bytes || 0) / 1048576) * 100) / 100,
+                rows: num(r.rows),
+            })),
+        },
+        lastCleanup,
     };
 }

@@ -16,11 +16,20 @@ export interface UploadOptions {
     resource?: "auto" | "video" | "image";
     signal?: AbortSignal;
     allowPdf?: boolean;
+    preferProvider?: "b2" | "cloudinary";
     /** Internal timing overrides for unit tests */
     _timings?: Partial<typeof UPLOAD_TIMINGS>;
 }
 
 type Sign = { signature: string; timestamp: string; cloudName: string; apiKey: string; folder: string };
+type B2Ticket = {
+    provider: "b2";
+    uploadUrl: string;
+    authorizationToken: string;
+    fileName: string;
+    canonicalUrl: string;
+    signedUrl: string;
+};
 
 const MAX_CLOUDINARY_IMAGE_BYTES = 9.5 * 1024 * 1024; // Cloudinary Free Plan hard image limit is 10 MB
 const COMPRESS_ABOVE_BYTES = 1.2 * 1024 * 1024;
@@ -145,6 +154,164 @@ async function getSignature(networkWaitMs = UPLOAD_TIMINGS.networkWaitMs, signal
         throw new Error("Network connection dropped while starting upload. Please try again.");
     }
     throw lastErr instanceof Error ? lastErr : new Error("Could not start a secure upload. Please try again.");
+}
+
+function extAndMimeOf(file: File | Blob): { ext: string; mime: string } {
+    const mime = (file.type || "").toLowerCase().split(";")[0].trim() || "application/octet-stream";
+    if (file instanceof File && file.name.includes(".")) {
+        const ext = file.name.split(".").pop()?.toLowerCase().replace(/[^a-z0-9]/g, "") || "";
+        if (ext) return { ext, mime };
+    }
+    if (mime.startsWith("audio/mp4") || mime.startsWith("audio/aac")) return { ext: "m4a", mime };
+    if (mime.startsWith("audio/mpeg")) return { ext: "mp3", mime };
+    if (mime.startsWith("audio/")) return { ext: "webm", mime };
+    if (mime.startsWith("video/webm")) return { ext: "webm", mime };
+    if (mime.startsWith("video/quicktime")) return { ext: "mov", mime };
+    if (mime.startsWith("video/")) return { ext: "mp4", mime };
+    if (mime.startsWith("image/png")) return { ext: "png", mime };
+    if (mime.startsWith("image/webp")) return { ext: "webp", mime };
+    if (mime.startsWith("image/gif")) return { ext: "gif", mime };
+    if (mime.startsWith("image/")) return { ext: "jpg", mime };
+    return { ext: "bin", mime };
+}
+
+async function getB2Ticket(file: File | Blob, signal?: AbortSignal): Promise<B2Ticket | null> {
+    const { ext, mime } = extAndMimeOf(file);
+    const qs = new URLSearchParams({ ext, type: mime });
+    const res = await fetch(`/api/b2-sign?${qs.toString()}`, { cache: "no-store", signal });
+    if (!res.ok) {
+        if (res.status === 429) {
+            let msg = "Too many uploads right now. Please wait a minute and try again.";
+            try {
+                const b = await res.json();
+                if (b?.error) msg = String(b.error);
+            } catch { /* ignore */ }
+            throw new Error(msg);
+        }
+        return null;
+    }
+    const data = (await res.json().catch(() => null)) as Partial<B2Ticket> | null;
+    if (
+        !data ||
+        data.provider !== "b2" ||
+        typeof data.uploadUrl !== "string" ||
+        typeof data.authorizationToken !== "string" ||
+        typeof data.fileName !== "string" ||
+        typeof data.signedUrl !== "string"
+    ) {
+        return null;
+    }
+    return data as B2Ticket;
+}
+
+function sendSingleB2WithRetry(
+    file: File | Blob,
+    onBytes: (loaded: number) => void,
+    timings: typeof UPLOAD_TIMINGS,
+    signal?: AbortSignal,
+): Promise<string | null> {
+    return (async () => {
+        const { mime } = extAndMimeOf(file);
+        const maxAttempts = Math.min(2, timings.retryDelaysMs.length + 1);
+        for (let attempt = 0; attempt < maxAttempts; attempt++) {
+            if (signal?.aborted) throw new Error("Upload cancelled");
+            if (attempt > 0) {
+                await waitForReadyNetwork(timings.networkWaitMs, signal);
+                await abortableSleep(timings.retryDelaysMs[attempt - 1], signal);
+            }
+            const ticket = await getB2Ticket(file, signal);
+            if (!ticket) return null; // Not configured or slot unavailable -> let caller fail over to Cloudinary
+
+            try {
+                const url = await new Promise<string>((resolve, reject) => {
+                    const xhr = new XMLHttpRequest();
+                    xhr.timeout = 0;
+                    let lastBytes = 0;
+                    let stalledOut = false;
+                    let stallTimer: ReturnType<typeof setTimeout> | null = null;
+
+                    const clearStall = () => {
+                        if (stallTimer) {
+                            clearTimeout(stallTimer);
+                            stallTimer = null;
+                        }
+                    };
+                    const armStall = (ms: number) => {
+                        clearStall();
+                        stallTimer = setTimeout(() => {
+                            stalledOut = true;
+                            xhr.abort();
+                        }, ms);
+                    };
+                    const cleanup = () => {
+                        clearStall();
+                        signal?.removeEventListener("abort", onAbort);
+                    };
+                    const onAbort = () => xhr.abort();
+                    signal?.addEventListener("abort", onAbort, { once: true });
+
+                    xhr.upload.onprogress = (e) => {
+                        if (e.loaded > lastBytes) {
+                            lastBytes = e.loaded;
+                            const allSent = e.lengthComputable && e.loaded >= e.total;
+                            armStall(allSent ? timings.processingTimeoutMs : timings.stallTimeoutMs);
+                        }
+                        if (e.lengthComputable) onBytes(e.loaded);
+                    };
+                    xhr.onload = () => {
+                        cleanup();
+                        if (xhr.status >= 200 && xhr.status < 300) {
+                            resolve(ticket.signedUrl);
+                            return;
+                        }
+                        const retryable = xhr.status >= 500 || xhr.status === 429 || xhr.status === 408;
+                        const err = new Error(`B2 upload failed (${xhr.status})`) as Error & { retryable?: boolean };
+                        err.retryable = retryable;
+                        reject(err);
+                    };
+                    xhr.onerror = () => {
+                        cleanup();
+                        const err = new Error("Network error during B2 upload") as Error & { retryable?: boolean };
+                        err.retryable = true;
+                        reject(err);
+                    };
+                    xhr.ontimeout = () => {
+                        cleanup();
+                        const err = new Error("B2 upload timed out") as Error & { retryable?: boolean };
+                        err.retryable = true;
+                        reject(err);
+                    };
+                    xhr.onabort = () => {
+                        cleanup();
+                        if (stalledOut && !signal?.aborted) {
+                            const err = new Error("B2 upload stalled") as Error & { retryable?: boolean };
+                            err.retryable = true;
+                            reject(err);
+                            return;
+                        }
+                        reject(new Error("Upload cancelled"));
+                    };
+
+                    xhr.open("POST", ticket.uploadUrl, true);
+                    xhr.setRequestHeader?.("Authorization", ticket.authorizationToken);
+                    xhr.setRequestHeader?.("X-Bz-File-Name", encodeURIComponent(ticket.fileName));
+                    xhr.setRequestHeader?.("Content-Type", mime);
+                    xhr.setRequestHeader?.("X-Bz-Content-Sha1", "do_not_verify");
+                    armStall(timings.stallTimeoutMs);
+                    xhr.send(file);
+                });
+                return url;
+            } catch (e) {
+                if (signal?.aborted || (e as Error)?.message === "Upload cancelled") {
+                    throw new Error("Upload cancelled");
+                }
+                const retryable = Boolean((e as { retryable?: boolean })?.retryable);
+                if (!retryable || attempt === maxAttempts - 1) throw e;
+                onBytes(0);
+            }
+        }
+        return null;
+    })();
 }
 
 function kindOf(file: File | Blob): UploadedFile["type"] {
@@ -475,42 +642,88 @@ async function uploadFilesRaw(
         prepared.push({ raw: f, send: await prepareUploadFile(f) });
     }
 
-    const fetchSign = () => getSignature(timings.networkWaitMs, opts.signal);
-    let sign = await fetchSign();
-    let signFetchedAt = Date.now();
+    const fetchCloudSign = () => getSignature(timings.networkWaitMs, opts.signal);
+    let cloudSign: Sign | null = null;
+    let cloudSignFetchedAt = 0;
+
+    const ensureCloudSign = async (): Promise<Sign> => {
+        if (!cloudSign || Date.now() - cloudSignFetchedAt > timings.signMaxAgeMs) {
+            cloudSign = await fetchCloudSign();
+            cloudSignFetchedAt = Date.now();
+        }
+        return cloudSign;
+    };
 
     const total = Math.max(1, prepared.reduce((n, p) => n + p.send.size, 0));
     let done = 0;
     const out: UploadedFile[] = [];
+    const preferB2First = opts.preferProvider !== "cloudinary";
+    let b2DisabledForBatch = false;
 
     for (let i = 0; i < prepared.length; i++) {
         const item = prepared[i];
-        if (i > 0 && Date.now() - signFetchedAt > timings.signMaxAgeMs) {
-            sign = await fetchSign();
-            signFetchedAt = Date.now();
+        const reportLoaded = (loaded: number) => {
+            onProgress?.({
+                percent: Math.min(99, Math.round(((done + loaded) / total) * 100)),
+                loaded: done + loaded,
+                total,
+            });
+        };
+
+        let uploadedUrl: string | null = null;
+
+        if (preferB2First && !b2DisabledForBatch) {
+            try {
+                uploadedUrl = await sendSingleB2WithRetry(item.send, reportLoaded, timings, opts.signal);
+                if (!uploadedUrl) {
+                    // /api/b2-sign returned unavailable or unconfigured -> use Cloudinary for rest of batch
+                    b2DisabledForBatch = true;
+                }
+            } catch (e) {
+                if (opts.signal?.aborted || (e as Error)?.message === "Upload cancelled" || e instanceof UploadValidationError) {
+                    throw e;
+                }
+                // Automatic Dual-Cloud Failover: B2 failed -> reset item progress and save via Cloudinary!
+                reportLoaded(0);
+                b2DisabledForBatch = true;
+            }
         }
-        const url = await sendSingleWithRetry(
-            item.send,
-            async () => {
-                const fresh = await fetchSign();
-                sign = fresh;
-                signFetchedAt = Date.now();
-                return fresh;
-            },
-            sign,
-            opts.resource || "auto",
-            (loaded) => {
-                onProgress?.({
-                    percent: Math.min(99, Math.round(((done + loaded) / total) * 100)),
-                    loaded: done + loaded,
-                    total,
-                });
-            },
-            timings,
-            opts.signal,
-        );
+
+        if (!uploadedUrl) {
+            try {
+                const initialSign = await ensureCloudSign();
+                uploadedUrl = await sendSingleWithRetry(
+                    item.send,
+                    async () => {
+                        cloudSign = await fetchCloudSign();
+                        cloudSignFetchedAt = Date.now();
+                        return cloudSign;
+                    },
+                    initialSign,
+                    opts.resource || "auto",
+                    reportLoaded,
+                    timings,
+                    opts.signal,
+                );
+            } catch (cloudErr) {
+                if (
+                    preferB2First ||
+                    b2DisabledForBatch ||
+                    opts.signal?.aborted ||
+                    (cloudErr as Error)?.message === "Upload cancelled" ||
+                    cloudErr instanceof UploadValidationError
+                ) {
+                    throw cloudErr;
+                }
+                // Reverse Failover: Cloudinary primary failed -> try Backblaze B2 backup!
+                reportLoaded(0);
+                uploadedUrl = await sendSingleB2WithRetry(item.send, reportLoaded, timings, opts.signal);
+                if (!uploadedUrl) throw cloudErr;
+            }
+        }
+
         done += item.send.size;
-        out.push({ url, type: kindOf(item.raw) });
+        out.push({ url: uploadedUrl, type: kindOf(item.raw) });
     }
     onProgress?.({ percent: 100, loaded: total, total });
     return out;

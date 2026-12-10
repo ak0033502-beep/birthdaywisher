@@ -1,6 +1,7 @@
 import crypto from "crypto";
 import { sql } from "@vercel/postgres";
 import { ensureAnalytics } from "@/lib/analytics";
+import { isAllowedB2MediaUrl } from "@/lib/b2Storage";
 
 /**
  * Extracts client IP safely, preferring Vercel's trusted `x-real-ip` header
@@ -143,10 +144,11 @@ export function safeEqualSecret(given: string, expected: string): boolean {
     return crypto.timingSafeEqual(a, b);
 }
 
-/** Validates that a media URL is empty or strictly hosted on our HTTPS Cloudinary delivery domain. */
+/** Validates that a media URL is empty or strictly hosted on our HTTPS Cloudinary or Backblaze B2 delivery domain. */
 export function isAllowedMediaUrl(url: unknown): boolean {
     if (url === undefined || url === null || url === "") return true;
-    if (typeof url !== "string" || url.length > 600) return false;
+    if (typeof url !== "string" || url.length > 900) return false;
+    if (isAllowedB2MediaUrl(url)) return true;
     try {
         const parsed = new URL(url);
         if (parsed.protocol !== "https:") return false;

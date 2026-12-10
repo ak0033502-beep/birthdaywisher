@@ -158,11 +158,138 @@ describe("uploadFiles stall watchdog and retry", () => {
         const res = await uploadFiles(
             [video],
             undefined,
-            { _timings: { stallTimeoutMs: 35, processingTimeoutMs: 80, retryDelaysMs: [15, 25], networkWaitMs: 0 } },
+            {
+                preferProvider: "cloudinary",
+                _timings: { stallTimeoutMs: 35, processingTimeoutMs: 80, retryDelaysMs: [15, 25], networkWaitMs: 0 },
+            },
         );
 
         expect(attempts).toBe(2);
         expect(signCalls).toBe(2); // Fetched fresh signature on retry
         expect(res[0].url).toBe("https://res.cloudinary.com/demo/video/upload/recovered.mp4");
+    });
+
+    it("uploads directly to Backblaze B2 primary and automatically fails over to Cloudinary if B2 fails", async () => {
+        // 1. Happy path: B2 primary succeeds directly
+        globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+            const url = String(input);
+            if (url.startsWith("/api/b2-sign")) {
+                return new Response(
+                    JSON.stringify({
+                        provider: "b2",
+                        uploadUrl: "https://pod-005.backblazeb2.com/b2api/v3/b2_upload_file/abc",
+                        authorizationToken: "b2_up_tok",
+                        fileName: "birthday_wishes/vid123.mp4",
+                        canonicalUrl: "https://f005.backblazeb2.com/file/birthdaywisher.fun/birthday_wishes/vid123.mp4",
+                        signedUrl: "https://f005.backblazeb2.com/file/birthdaywisher.fun/birthday_wishes/vid123.mp4?Authorization=dl_tok",
+                    }),
+                    { status: 200 },
+                );
+            }
+            return new Response(JSON.stringify({ error: "unexpected" }), { status: 500 });
+        }) as typeof fetch;
+
+        const headersSent: Record<string, string> = {};
+        class B2HappyXHR {
+            timeout = 0;
+            status = 200;
+            responseText = JSON.stringify({ fileId: "4_z6e7b_1" });
+            upload: { onprogress: ((e: { lengthComputable: boolean; loaded: number; total: number }) => void) | null } = { onprogress: null };
+            onload: (() => void) | null = null;
+            onerror: (() => void) | null = null;
+            ontimeout: (() => void) | null = null;
+            onabort: (() => void) | null = null;
+            open() {}
+            setRequestHeader(k: string, v: string) {
+                headersSent[k] = v;
+            }
+            send() {
+                setTimeout(() => {
+                    this.upload.onprogress?.({ lengthComputable: true, loaded: 400, total: 400 });
+                    this.onload?.();
+                }, 5);
+            }
+            abort() {
+                this.onabort?.();
+            }
+        }
+        (globalThis as { XMLHttpRequest?: unknown }).XMLHttpRequest = B2HappyXHR;
+
+        const video = new File([new Uint8Array(400)], "wish.mp4", { type: "video/mp4" });
+        const b2Res = await uploadFiles([video]);
+        expect(b2Res).toEqual([
+            {
+                url: "https://f005.backblazeb2.com/file/birthdaywisher.fun/birthday_wishes/vid123.mp4?Authorization=dl_tok",
+                type: "video",
+            },
+        ]);
+        expect(headersSent["X-Bz-Content-Sha1"]).toBe("do_not_verify");
+        expect(headersSent["Authorization"]).toBe("b2_up_tok");
+
+        // 2. Failover path: B2 XHR returns 503 -> seamlessly fails over to Cloudinary
+        globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+            const url = String(input);
+            if (url.startsWith("/api/b2-sign")) {
+                return new Response(
+                    JSON.stringify({
+                        provider: "b2",
+                        uploadUrl: "https://pod-005.backblazeb2.com/b2api/v3/b2_upload_file/down",
+                        authorizationToken: "b2_up_tok",
+                        fileName: "birthday_wishes/fail.mp4",
+                        canonicalUrl: "https://f005.backblazeb2.com/file/birthdaywisher.fun/birthday_wishes/fail.mp4",
+                        signedUrl: "https://f005.backblazeb2.com/file/birthdaywisher.fun/birthday_wishes/fail.mp4?Authorization=dl",
+                    }),
+                    { status: 200 },
+                );
+            }
+            return new Response(
+                JSON.stringify({ signature: "cs", timestamp: "1", cloudName: "demo", apiKey: "k", folder: "birthday_wishes" }),
+                { status: 200 },
+            );
+        }) as typeof fetch;
+
+        class FailB2ThenCloudinaryXHR {
+            timeout = 0;
+            status = 200;
+            responseText = "";
+            private targetUrl = "";
+            upload: { onprogress: ((e: { lengthComputable: boolean; loaded: number; total: number }) => void) | null } = { onprogress: null };
+            onload: (() => void) | null = null;
+            onerror: (() => void) | null = null;
+            ontimeout: (() => void) | null = null;
+            onabort: (() => void) | null = null;
+            open(_method: string, url: string) {
+                this.targetUrl = url;
+            }
+            setRequestHeader() {}
+            send() {
+                setTimeout(() => {
+                    if (this.targetUrl.includes("backblazeb2.com")) {
+                        this.status = 503;
+                        this.responseText = "pod busy";
+                    } else {
+                        this.status = 200;
+                        this.responseText = JSON.stringify({
+                            secure_url: "https://res.cloudinary.com/demo/video/upload/failover-ok.mp4",
+                        });
+                    }
+                    this.onload?.();
+                }, 5);
+            }
+            abort() {
+                this.onabort?.();
+            }
+        }
+        (globalThis as { XMLHttpRequest?: unknown }).XMLHttpRequest = FailB2ThenCloudinaryXHR;
+
+        const failoverRes = await uploadFiles([video], undefined, {
+            _timings: { retryDelaysMs: [5], networkWaitMs: 0 },
+        });
+        expect(failoverRes).toEqual([
+            {
+                url: "https://res.cloudinary.com/demo/video/upload/failover-ok.mp4",
+                type: "video",
+            },
+        ]);
     });
 });

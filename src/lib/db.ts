@@ -5,6 +5,14 @@ import { normalizeWish } from '@/lib/wish/migrate';
 import crypto from 'crypto';
 import { v2 as cloudinary } from "cloudinary";
 import { ensureAnalytics, ledgerWishCreated, ledgerWishDeleted, ledgerWishViewed } from "@/lib/analytics";
+import {
+    cleanupOrphanB2Media,
+    deleteB2FileByUrl,
+    extractB2FileName,
+    hydrateWishB2Urls,
+    isB2Configured,
+    stripWishB2AuthQueries,
+} from "@/lib/b2Storage";
 import { safeEqualSecret } from "@/lib/security";
 import {
     VAULT_FREE_LIMIT,
@@ -131,10 +139,10 @@ export async function saveWish(data: WishData & { customSlug?: string }): Promis
     const creatorToken = crypto.randomBytes(32).toString('hex');
     const customSlug = sanitizeCustomSlug(data.customSlug);
 
-    // Remove customSlug from data before storing (it's in a separate column)
+    // Remove customSlug from data before storing (it's in a separate column) & strip ephemeral B2 ?Authorization tokens
     const wishCopy = { ...data };
     delete wishCopy.customSlug;
-    const wishData = wishCopy;
+    const wishData = stripWishB2AuthQueries(wishCopy);
 
     try {
         for (let attempt = 0; ; attempt++) {
@@ -190,8 +198,9 @@ export async function getWishReadOnly(id: string): Promise<{ data: WishData; ope
             SELECT data, opened_at, view_count FROM wishes WHERE id = ${id}
         `;
         if (rows.length > 0) {
+            const hydrated = await hydrateWishB2Urls(rows[0].data as WishData);
             return {
-                data: rows[0].data as WishData,
+                data: hydrated,
                 openedAt: rows[0].opened_at ? String(rows[0].opened_at) : null,
                 viewCount: Number(rows[0].view_count || 0),
             };
@@ -297,7 +306,8 @@ export async function getWishForVisitor(id: string): Promise<VisitorWishResult> 
         `;
         await ledgerWishViewed(id, firstOpen);
 
-        return { status: "ok", data: wishData };
+        const hydrated = await hydrateWishB2Urls(wishData);
+        return { status: "ok", data: hydrated };
     } catch (error) {
         console.error("Error getting wish for visitor:", error);
         return { status: "missing" };
@@ -318,7 +328,7 @@ export async function getWishBySlug(slug: string): Promise<{ id: string; data: W
         `;
         if (rows.length > 0) {
             // The /wish/[id] page this redirects to does the open + view_count logic (once).
-            return { id: rows[0].id, data: rows[0].data as WishData };
+            return { id: rows[0].id, data: await hydrateWishB2Urls(rows[0].data as WishData) };
         }
         return null;
     } catch (error) {
@@ -469,47 +479,42 @@ function getCloudinaryPublicId(url: string) {
     }
 }
 
-/** Delete a wish's photos/videos/voice note from Cloudinary (errors are logged, not thrown). */
+/** Delete a single media asset from Backblaze B2 or Cloudinary (errors are logged, not thrown). */
+async function destroyMediaAsset(url: string | undefined, resourceType: "image" | "video"): Promise<void> {
+    if (!url) return;
+    if (extractB2FileName(url)) {
+        await deleteB2FileByUrl(url).catch(console.error);
+        return;
+    }
+    const publicId = getCloudinaryPublicId(url);
+    if (publicId) {
+        await cloudinary.uploader.destroy(publicId, { resource_type: resourceType }).catch(console.error);
+    }
+}
+
+/** Delete a wish's photos/videos/voice note from Backblaze B2 and/or Cloudinary (errors are logged, not thrown). */
 async function deleteWishMedia(raw: unknown) {
     // v2 wishes (Wizard 2.0) are converted so the same media fields can be cleaned up
     const wishData = normalizeWish(raw).v1;
 
-    // Delete modern media gallery from Cloudinary
     if (wishData.mediaItems && wishData.mediaItems.length > 0) {
         for (const item of wishData.mediaItems) {
-            const publicId = getCloudinaryPublicId(item.url);
-            if (publicId) {
-                await cloudinary.uploader.destroy(publicId, {
-                    resource_type: item.type === 'video' ? 'video' : 'image'
-                }).catch(console.error);
-            }
+            await destroyMediaAsset(item.url, item.type === "video" ? "video" : "image");
         }
     }
 
-    // Delete legacy media from Cloudinary if exists
     if (wishData.mediaUrl) {
-        const publicId = getCloudinaryPublicId(wishData.mediaUrl);
-        if (publicId) {
-            await cloudinary.uploader.destroy(publicId, {
-                resource_type: wishData.mediaType === 'video' ? 'video' : 'image'
-            }).catch(console.error);
-        }
+        await destroyMediaAsset(wishData.mediaUrl, wishData.mediaType === "video" ? "video" : "image");
     }
-    // Delete audio from Cloudinary
+
     if (wishData.audioUrl) {
-        const publicId = getCloudinaryPublicId(wishData.audioUrl);
-        if (publicId) {
-            await cloudinary.uploader.destroy(publicId, {
-                resource_type: 'video' // Cloudinary treats audio as video resource type
-            }).catch(console.error);
-        }
+        await destroyMediaAsset(wishData.audioUrl, "video");
     }
-    // Delete a separately uploaded puzzle photo (it was never cleaned up before)
+
     const puzzleUrl = (wishData as { puzzleImageUrl?: string }).puzzleImageUrl;
     const alreadyGone = new Set([...(wishData.mediaItems || []).map((m) => m.url), wishData.mediaUrl].filter(Boolean));
     if (puzzleUrl && !alreadyGone.has(puzzleUrl)) {
-        const publicId = getCloudinaryPublicId(puzzleUrl);
-        if (publicId) await cloudinary.uploader.destroy(publicId, { resource_type: "image" }).catch(console.error);
+        await destroyMediaAsset(puzzleUrl, "image");
     }
 }
 
@@ -626,63 +631,86 @@ export async function cleanupExpiredWishes() {
  *     or basename appears anywhere inside any active wish's JSON payload.
  */
 export async function cleanupOrphanCloudinaryMedia(maxPerType = 400): Promise<{ deletedOrphans: number; freedMb: number }> {
-    if (!process.env.CLOUDINARY_CLOUD_NAME || !process.env.CLOUDINARY_API_KEY || !process.env.CLOUDINARY_API_SECRET) {
+    const hasCloudinary = Boolean(
+        process.env.CLOUDINARY_CLOUD_NAME && process.env.CLOUDINARY_API_KEY && process.env.CLOUDINARY_API_SECRET,
+    );
+    const hasB2 = isB2Configured();
+    if (!hasCloudinary && !hasB2) {
         return { deletedOrphans: 0, freedMb: 0 };
     }
     await ensureDb();
     // Read ALL active wishes first; if this query fails for any reason, do NOT delete anything
     const { rows } = await sql`SELECT data FROM wishes`;
     const allActiveJson = rows.map((r) => JSON.stringify(r.data ?? "")).join("\n");
-    const activeIds = new Set<string>();
-    const matches = allActiveJson.match(/birthday_wishes\/[^"'\s\\.?#]+/g) || [];
-    for (const m of matches) activeIds.add(m);
 
-    const cutoffMs = Date.now() - 36 * 3600 * 1000; // 36-hour grace period for unfinished drafts
     let deletedOrphans = 0;
     let freedBytes = 0;
 
-    for (const resourceType of ["image", "video"] as const) {
-        let nextCursor: string | undefined;
-        const toDelete: string[] = [];
-        let scannedPages = 0;
+    if (hasCloudinary) {
+        try {
+            const activeIds = new Set<string>();
+            const matches = allActiveJson.match(/birthday_wishes\/[^"'\s\\.?#]+/g) || [];
+            for (const m of matches) activeIds.add(m);
 
-        while (scannedPages < 3 && toDelete.length < maxPerType) {
-            scannedPages++;
-            const page = await cloudinary.api.resources({
-                type: "upload",
-                prefix: "birthday_wishes/",
-                resource_type: resourceType,
-                max_results: 500,
-                ...(nextCursor ? { next_cursor: nextCursor } : {}),
-            }) as { resources?: Array<{ public_id?: string; created_at?: string; bytes?: number }>; next_cursor?: string };
+            const cutoffMs = Date.now() - 36 * 3600 * 1000; // 36-hour grace period for unfinished drafts
 
-            for (const item of page.resources || []) {
-                const pid = item.public_id || "";
-                if (!pid.startsWith("birthday_wishes/")) continue;
-                const createdMs = item.created_at ? Date.parse(item.created_at) : NaN;
-                if (!Number.isFinite(createdMs) || createdMs >= cutoffMs) continue;
-                const base = pid.slice("birthday_wishes/".length);
-                if (activeIds.has(pid) || (base.length >= 6 && allActiveJson.includes(base))) continue;
+            for (const resourceType of ["image", "video"] as const) {
+                let nextCursor: string | undefined;
+                const toDelete: string[] = [];
+                let scannedPages = 0;
 
-                toDelete.push(pid);
-                freedBytes += Number(item.bytes) || 0;
-                if (toDelete.length >= maxPerType) break;
+                while (scannedPages < 3 && toDelete.length < maxPerType) {
+                    scannedPages++;
+                    const page = await cloudinary.api.resources({
+                        type: "upload",
+                        prefix: "birthday_wishes/",
+                        resource_type: resourceType,
+                        max_results: 500,
+                        ...(nextCursor ? { next_cursor: nextCursor } : {}),
+                    }) as { resources?: Array<{ public_id?: string; created_at?: string; bytes?: number }>; next_cursor?: string };
+
+                    for (const item of page.resources || []) {
+                        const pid = item.public_id || "";
+                        if (!pid.startsWith("birthday_wishes/")) continue;
+                        const createdMs = item.created_at ? Date.parse(item.created_at) : NaN;
+                        if (!Number.isFinite(createdMs) || createdMs >= cutoffMs) continue;
+                        const base = pid.slice("birthday_wishes/".length);
+                        if (activeIds.has(pid) || (base.length >= 6 && allActiveJson.includes(base))) continue;
+
+                        toDelete.push(pid);
+                        freedBytes += Number(item.bytes) || 0;
+                        if (toDelete.length >= maxPerType) break;
+                    }
+                    nextCursor = page.next_cursor;
+                    if (!nextCursor) break;
+                }
+
+                // Bulk delete in chunks of 100 (1 Admin API call per 100 files)
+                for (let i = 0; i < toDelete.length; i += 100) {
+                    const chunk = toDelete.slice(i, i + 100);
+                    await cloudinary.api.delete_resources(chunk, { resource_type: resourceType });
+                    deletedOrphans += chunk.length;
+                }
             }
-            nextCursor = page.next_cursor;
-            if (!nextCursor) break;
+        } catch (e) {
+            console.error("Cloudinary orphan sweep failed:", e);
         }
+    }
 
-        // Bulk delete in chunks of 100 (1 Admin API call per 100 files)
-        for (let i = 0; i < toDelete.length; i += 100) {
-            const chunk = toDelete.slice(i, i + 100);
-            await cloudinary.api.delete_resources(chunk, { resource_type: resourceType });
-            deletedOrphans += chunk.length;
+    let b2FreedMb = 0;
+    if (hasB2) {
+        try {
+            const b2Res = await cleanupOrphanB2Media(allActiveJson, maxPerType);
+            deletedOrphans += b2Res.deletedOrphans;
+            b2FreedMb = b2Res.freedMb;
+        } catch (e) {
+            console.error("Backblaze B2 orphan sweep failed:", e);
         }
     }
 
     return {
         deletedOrphans,
-        freedMb: Math.round((freedBytes / 1048576) * 10) / 10,
+        freedMb: Math.round((freedBytes / 1048576 + b2FreedMb) * 10) / 10,
     };
 }
 

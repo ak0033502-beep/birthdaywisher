@@ -172,6 +172,31 @@ aside.bw-ad-slot:has(ins.adsbygoogle[data-ad-status="unfilled"]) {
   margin: 0 !important;
 }
 
+/* Hard guarantee: NEVER allow Google Auto-Ads inside or above the Top Navbar, Hero (<header>), or Top Anchor */
+nav .google-auto-placed,
+nav ins.adsbygoogle,
+.bw-nav .google-auto-placed,
+.bw-nav ins.adsbygoogle,
+header.bw-hero .google-auto-placed,
+header.bw-hero ins.adsbygoogle,
+.bw-hero .google-auto-placed,
+.bw-hero ins.adsbygoogle,
+.bw-page-hero .google-auto-placed,
+.bw-page-hero ins.adsbygoogle,
+.party > .google-auto-placed:first-child,
+main > .google-auto-placed:first-child,
+ins.adsbygoogle[data-anchor-status][style*="top: 0"],
+ins.adsbygoogle[data-anchor-shown="true"][style*="top: 0"] {
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
+  min-height: 0 !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  overflow: hidden !important;
+  pointer-events: none !important;
+}
+
 /* Hard guarantee: NEVER display any Google Auto-Ads banner/anchor/vignette on /create or /wish/* */
 html[data-ad-free="1"] ins.adsbygoogle,
 html[data-ad-free="1"] .google-auto-placed,
