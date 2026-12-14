@@ -86,6 +86,11 @@ export async function POST(req: Request) {
                           typeof (x as CuppyChatTurn).text === "string",
                   )
                   .slice(-6)
+                  .map((x) => ({
+                      role: x.role,
+                      text: x.text,
+                      ...(typeof x.applyText === "string" && x.applyText ? { applyText: x.applyText } : {}),
+                  }))
             : undefined,
         avoid: Array.isArray(body.avoid)
             ? body.avoid.filter((x): x is string => typeof x === "string").slice(0, 6)

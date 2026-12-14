@@ -6,7 +6,7 @@ import { Balloons, Bunting } from "@/components/party/Decor";
 const PRIVACY = [
     { e: "⏳", t: "10-Hour Self Destruct", d: "The countdown starts only when the couple opens the link. After 10 hours, the entire wish — photos, voice notes, and messages — vanishes permanently. No traces, no archives." },
     { e: "🔒", t: "End-to-End Obfuscated Storage", d: "Your wedding photos and intimate voice recordings are never publicly accessible. They live in a secure, encrypted database accessible only via the unique generated shortlink." },
-    { e: "🗑️", t: "Automated Media Nuking", d: "All uploaded photos and voice notes are permanently deleted from our Cloudinary servers via automated cron once the 10-hour window expires. We keep absolutely nothing." },
+    { e: "🗑️", t: "Automated Media Nuking", d: "All uploaded photos and voice notes are permanently deleted from our secure cloud servers via automated cleanup once the 10-hour window expires. We keep absolutely nothing." },
     { e: "🛡️", t: "No Account Required", d: "No sign-up, no email, no data harvesting. Create your anniversary wish anonymously. We don’t track who creates what — your love story stays yours alone." },
 ];
 
@@ -39,7 +39,7 @@ export default function AnniversaryPage() {
                         Ditch the generic &quot;Happy Anniversary&quot; text. Create a highly interactive, gamified, and deeply emotional anniversary wish for your partner, your parents, or any couple you love. Photos, voice notes, quizzes, and a breathtaking finale — all wrapped in military-grade privacy.
                     </p>
                     <div className="bw-ann-ctas">
-                        <Link href="/create?type=anniversary" className="bw-btn bw-btn-primary bw-uc-cta">💖 Create Anniversary Wish</Link>
+                        <Link href="/create?type=anniversary" className="bw-btn bw-btn-primary bw-uc-cta">❤️ Create Anniversary Wish</Link>
                     </div>
                     <p className="bw-ann-meta">⏱️ Takes 3 minutes · 100% Free · 100% Private</p>
                     <div className="bw-ann-counter">
@@ -138,7 +138,7 @@ export default function AnniversaryPage() {
                     <p>Photos, voice notes, a love quiz and a confetti finale — free, private and ready in 3 minutes.</p>
                     <Link href="/create?type=anniversary" className="bw-btn bw-btn-primary bw-uc-cta">💍 Create Anniversary Wish Now</Link>
                     <p className="bw-ann-links">
-                        <Link href="/">Home</Link> · <Link href="/blog/wedding-anniversary-wishes-for-couple">Anniversary Wishes Blog</Link> · <Link href="/privacy">Privacy</Link> · <Link href="/terms">Terms</Link>
+                        <Link href="/">Home</Link> · <Link href="/blog/wedding-anniversary-wishes-for-couple">100+ Anniversary Wishes</Link> · <Link href="/games/hold-my-hand">Hold My Hand Heartbeat</Link> · <Link href="/games/guess-the-year">Guess the Year Timeline</Link> · <Link href="/privacy">Privacy</Link>
                     </p>
                 </div>
             </section>

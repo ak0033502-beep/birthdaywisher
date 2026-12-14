@@ -453,15 +453,15 @@ const getUseCaseData = (slug: string): UseCaseEntry | null => USE_CASES[slug] ||
 
 const USE_CASE_SEO: Record<string, { title: string; description: string }> = {
     "interactive-birthday-wish": {
-        title: "Free Interactive Wish Maker — Birthday & Anniversary Link",
-        description: "Create a 100% free interactive birthday or anniversary wish link in 3 minutes — with 12 playable games, photos, voice notes & fireworks. Zero login!",
+        title: "Interactive Wish Maker (100% Free, No Login) — Birthday Link",
+        description: "Make a free interactive wish link in 2 minutes! Add 12 playable mini-games (Blow Candles, Heartbeat, Quiz), photos & voice note — instant WhatsApp share.",
     },
     "unique-birthday-gift-online": {
-        title: "Unique Birthday Gift Online — Free Interactive Surprise",
-        description: "Send a unique online birthday gift in 3 minutes: build a personalised interactive story with photos, 12 games, voice notes & fireworks. 100% free.",
+        title: "Unique Birthday Gift Online (Free 3-Min Interactive Surprise)",
+        description: "Skip boring store gifts! Build a free interactive birthday surprise link with 12 mini-games, photos, voice note & treat wheel — ready on WhatsApp in 3 mins.",
     },
     "digital-story-greeting-card": {
-        title: "Free Digital Story Greeting Card Maker | BirthdayWisher",
+        title: "Free Digital Story Greeting Card Maker (No Login, 6 Styles)",
         description: "Upgrade from plain texts to an interactive digital story greeting card with 6 visual styles, photos, music, games & voice notes. Free, no login.",
     },
     "boyfriend-birthday-surprise": {
@@ -473,12 +473,12 @@ const USE_CASE_SEO: Record<string, { title: string; description: string }> = {
         description: "Create a heartfelt interactive wedding anniversary surprise for any couple (1st to 50th year) with photos, timeline games, sky lanterns & voice notes.",
     },
     "girlfriend-birthday-surprise": {
-        title: "Romantic Girlfriend Birthday Surprise Website (Free Link)",
-        description: "Make your girlfriend's birthday unforgettable with love-note balloons, dreamy photo frames, heartbeat sync, your voice note & fireworks. 100% free.",
+        title: "Girlfriend Birthday Surprise Website — Free Romantic Link",
+        description: "Make your girlfriend's birthday unforgettable with love-note balloons, dreamy photo frames, heartbeat sync, your real voice note & fireworks. 100% free!",
     },
     "long-distance-birthday-surprise": {
-        title: "Long-Distance Birthday Surprise Link — Heartbeat & Cake",
-        description: "Miles apart at midnight? Send a free long-distance birthday surprise link with on-screen heartbeat sync, sky lanterns, virtual cake & your voice note.",
+        title: "Long-Distance Birthday Surprise Link — Heartbeat & Virtual Cake",
+        description: "Miles apart at midnight? Send a free long-distance birthday surprise link with on-screen heartbeat sync, sky lanterns, mic cake & your voice note.",
     },
     "colleague-birthday-wish": {
         title: "Creative Birthday Wish for Colleague & Coworker (Free)",

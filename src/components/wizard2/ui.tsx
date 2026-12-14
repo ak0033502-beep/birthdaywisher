@@ -259,7 +259,8 @@ export function Cuppy({
         setThinking(true);
         const historyPayload = turns.slice(-6).map((t) => ({
             role: t.role,
-            text: t.applyText ? `${t.text} [Suggested: ${t.applyText}]` : t.text,
+            text: t.text,
+            ...(t.applyText ? { applyText: t.applyText } : {}),
         }));
         const priorSuggestions = turns
             .map((t) => t.applyText)
@@ -435,7 +436,15 @@ export function Cuppy({
                                                             type="button"
                                                             className="wz2-cgpt-act"
                                                             disabled={thinking}
-                                                            onClick={() => void sendQuestion("Give me a completely different, fresher idea")}
+                                                            onClick={() => {
+                                                                const sample = `${t.applyText || ""} ${t.text || ""}`;
+                                                                const isHinglish = /\b(yaar|bhai|hai|hain|tera|teri|tum|aaj|kuch|aur|mein|kar|toh|bhi)\b/i.test(sample);
+                                                                void sendQuestion(
+                                                                    isHinglish
+                                                                        ? "Bilkul alag angle mein ek aur fresh, sharper Hinglish line likho"
+                                                                        : "Write a completely different, sharper angle in the same language",
+                                                                );
+                                                            }}
                                                         >
                                                             ↻ Try another
                                                         </button>

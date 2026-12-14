@@ -137,13 +137,15 @@ export function PartyFooter() {
                             <li><Link href="/anniversary">Create Anniversary Wish</Link></li>
                             <li><Link href="/my-wishes">📊 Track My Created Wishes</Link></li>
                             <li><Link href="/birthday-wishes-game">Birthday Wishes Games</Link></li>
+                            <li><Link href="/games/blow-the-candles">🕯️ Blow the Candles Cake Game</Link></li>
+                            <li><Link href="/games/hold-my-hand">🫶 Hold My Hand Heartbeat Link</Link></li>
                             <li><Link href="/blog/best-free-online-birthday-surprise-websites">Best Free Birthday Surprise Sites</Link></li>
                             <li><Link href="/blog">Birthday Wish Ideas (Blog)</Link></li>
+                            <li><Link href="/blog/birthday-wishes-for-crush">100+ Birthday Wishes for Crush</Link></li>
                             <li><Link href="/blog/best-friend-quotes">For Best Friends</Link></li>
                             <li><Link href="/blog/romantic-wishes">For Partner / Boyfriend / Girlfriend</Link></li>
                             <li><Link href="/blog/wedding-anniversary-wishes-for-couple">Anniversary Wishes for Couple</Link></li>
                             <li><Link href="/blog/birthday-wishes-for-colleague">For Colleague / Coworker</Link></li>
-                            <li><Link href="/blog/birthday-wishes-for-crush">For Crush</Link></li>
                             <li><Link href="/blog/long-distance-birthday-ideas">Long Distance Ideas</Link></li>
                         </ul>
                     </div>

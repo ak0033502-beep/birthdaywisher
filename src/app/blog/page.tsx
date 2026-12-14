@@ -137,9 +137,9 @@ const blogPosts = [
     },
     {
         slug: "birthday-wishes-for-crush",
-        title: "75+ Birthday Wishes for Your Crush — Sweet, Subtle & Smooth Texts",
-        excerpt: "Wondering how to say happy birthday to your crush without being awkward? Copy sweet, subtle, flirty and Hinglish birthday wishes that spark a real chat.",
-        date: "Nov 18, 2026",
+        title: "100+ Birthday Wishes for Crush — Cute, Flirty, Secret & Copy-Paste Texts",
+        excerpt: "Copy 100+ sweet, flirty, female/male crush, secret crush and simple English/Hinglish birthday wishes with 1-tap copy for WhatsApp & Instagram.",
+        date: "Dec 14, 2026",
         author: "BirthdayWisher.fun Editorial",
         category: "For Crush"
     },

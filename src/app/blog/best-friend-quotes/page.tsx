@@ -12,8 +12,8 @@ const BFF_FAQ = [
 
 export const metadata: Metadata = {
     alternates: { canonical: "/blog/best-friend-quotes" },
-    title: "100+ Best Friend Birthday Wishes, Quotes & Roasts (2026)",
-    description: "Copy-paste emotional best friend birthday quotes, funny roasts, Hindi/Hinglish wishes, Instagram captions & interactive surprise ideas.",
+    title: "100+ Best Friend Birthday Wishes, Roasts & Copy-Paste Quotes",
+    description: "Copy 100+ emotional best friend birthday wishes, funny savage roasts, Hindi/Hinglish messages & Instagram captions — or turn them into a free birthday game!",
     keywords: "best friend birthday quotes, funny birthday wishes for best friend, emotional birthday wishes, happy birthday bestie, heart touching birthday wishes for best friend, birthday wishes for BFF, cute birthday messages for best friend, long birthday paragraph for best friend, unique birthday gift for bestie, birthday wishes in hindi for best friend",
 };
 
@@ -21,7 +21,7 @@ export default function BestFriendQuotesPage() {
     return (
         <PartyPage>
             <JsonLd data={[
-                articleLd({ title: String(metadata.title), description: String(metadata.description), path: "/blog/best-friend-quotes", datePublished: "Oct 25, 2024", dateModified: "Nov 18, 2026" }),
+                articleLd({ title: String(metadata.title), description: String(metadata.description), path: "/blog/best-friend-quotes", datePublished: "Oct 25, 2024", dateModified: "Dec 14, 2026" }),
                 breadcrumbLd([{ name: "Home", path: "/" }, { name: "Blog", path: "/blog" }, { name: String(metadata.title), path: "/blog/best-friend-quotes" }]),
                 { "@context": "https://schema.org", "@type": "FAQPage", mainEntity: BFF_FAQ.map((f) => ({ "@type": "Question", name: f.q, acceptedAnswer: { "@type": "Answer", text: f.a } })) },
             ]} />

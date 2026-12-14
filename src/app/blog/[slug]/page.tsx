@@ -6,6 +6,7 @@ import { AdUnit } from "@/components/seo/AdUnit";
 import { notFound } from "next/navigation";
 import { SITE_URL, toIsoDate } from "@/lib/site";
 import { safeJsonLd } from "@/components/seo/JsonLd";
+import { CopyWishJumpNav, CopyWishSection } from "@/components/seo/CopyWishList";
 
 // Placeholder data - In production this would come from a CMS or MDX
 const getPostData = (slug: string) => {
@@ -562,91 +563,245 @@ const getPostData = (slug: string) => {
             )
         },
         "birthday-wishes-for-crush": {
-            title: "75+ Birthday Wishes for Your Crush — Sweet, Subtle & Smooth Texts",
-            description: "Wondering how to say happy birthday to your crush without being awkward? Copy sweet, subtle, flirty and Hinglish birthday wishes that spark a real conversation.",
-            keywords: "birthday wishes for crush, how to say happy birthday to your crush, happy birthday crush, birthday message for crush, cute birthday wishes for crush, flirty birthday text for crush, hinglish birthday wishes for crush",
+            title: "100+ Birthday Wishes for Crush — Cute, Flirty, Secret & Copy-Paste Texts",
+            description: "Copy 100+ sweet, flirty, secret-crush, female/male crush & simple English/Hinglish birthday wishes with 1-tap copy for WhatsApp & Instagram DMs.",
+            keywords: "birthday wishes for crush, crush ko birthday wish kaise kare in english text, flirty birthday wishes for a crush, happy birthday wishes for crush, birthday wishes for crush female, birthday wishes for male crush, secret crush birthday wishes, how to say happy birthday to your crush, hinglish birthday wishes for crush",
             date: "Mar 06, 2026",
-            modifiedDate: "Nov 18, 2026",
+            modifiedDate: "Dec 14, 2026",
             author: "BirthdayWisher.fun Editorial",
-            readTime: "9 min read",
+            readTime: "11 min read",
             category: "For Crush",
             faq: [
                 {
+                    q: "Crush ko birthday wish kaise kare in simple English text?",
+                    a: "Keep it warm, natural, and easy to reply to: 'Happy Birthday! You always bring such good energy wherever you go — hope today treats you to your favourite cake and zero stress!' Copy any text above in one tap for WhatsApp or Instagram DMs."
+                },
+                {
                     q: "How do I say happy birthday to my crush without sounding awkward or desperate?",
-                    a: "Pair a warm, genuine compliment with a light open-ended question so they have an easy way to reply — for example: 'Happy Birthday! Hope today treats you well — what is the #1 birthday snack on the menu today?'"
+                    a: "Pair one genuine, specific compliment with a light open-ended question so they have an effortless way to reply — for example: 'Happy Birthday! Rate your day out of 10 so far — and what cake flavour won the birthday spot this year?'"
+                },
+                {
+                    q: "What is the best heart-touching birthday wish for a female or male crush?",
+                    a: "Notice who they are rather than over-confessing: 'Happy Birthday to someone whose smile quietly makes ordinary days ten times better — wishing you every good thing you have been working toward this year.'"
                 },
                 {
                     q: "Should I text my crush at midnight (12:00 AM) on their birthday?",
-                    a: "If you already talk or snap regularly, texting around 12:02 AM feels thoughtful and sweet. If you barely talk yet, wait until ~10:30 AM or 8:30 PM when the midnight rush is over so your message gets their full attention."
+                    a: "If you already chat or snap regularly, texting around 12:02 AM feels thoughtful and sweet. If you barely talk yet, wait until ~10:30 AM or 8:30 PM after the midnight rush so your message gets their undivided attention."
                 },
                 {
                     q: "What if my crush only replies 'Thank you!!' to my birthday wish?",
-                    a: "Avoid dead-end wishes! Add a playful follow-up or send an interactive balloon-pop or birthday cake link (/games/balloon-pop or /games/blow-the-candles) — people naturally reply with their reaction after playing."
+                    a: "Use our Reply-Starter wishes above, or send a playful 30-second interactive game link like Love-Note Balloons (/games/balloon-pop) or Blow the Candles (/games/blow-the-candles) — people naturally reply with their live reaction after playing!"
                 },
-                {
-                    q: "Can I send a cute digital birthday surprise to my crush?",
-                    a: "Yes! Love-Note Balloons (/games/balloon-pop) with 3 light compliments or Hold My Hand (/games/hold-my-hand) if you're already close makes you stand out effortlessly from 50 plain 'HBD' texts."
-                }
             ],
             content: (
                 <>
-                    <p className="text-xl mb-6 text-foreground/80 leading-relaxed font-medium">Typing a <strong>birthday wish for your crush</strong> is one of the highest-stakes texts on your phone. Too dry (&quot;HBD!&quot;) and you blend into fifty other notifications. Too intense and it feels sudden. The secret to <strong>how to say happy birthday to your crush</strong> is simple: warm, effortless, and easy to reply to.</p>
-
-                    <h2 className="text-3xl font-bold mt-12 mb-6 text-pink-500">💗 Sweet &amp; Subtle Birthday Wishes (Smooth, Zero Awkwardness)</h2>
-                    <p className="mb-4 text-foreground/70">These say &quot;you&apos;re genuinely special to me&quot; while keeping things cool and natural:</p>
-                    <ul className="space-y-4 mb-8 text-foreground/80 list-disc pl-6 leading-relaxed">
-                        <li>&quot;Happy Birthday! Just wanted to say the world definitely got a little brighter the day you showed up. Hope you have the best day 🎉&quot;</li>
-                        <li>&quot;Hey, Happy Birthday! You deserve all the good energy today and all year — hope someone spoils you with your favourite cake 🎂&quot;</li>
-                        <li>&quot;Happy Birthday to someone who effortlessly makes every room (and group chat) better just by being in it.&quot;</li>
-                        <li>&quot;Wishing the happiest birthday to my favourite notification. Hope your year ahead is everything you&apos;ve been manifesting!&quot;</li>
-                        <li>&quot;Happy Birthday! Not to be dramatic, but getting to know you has genuinely been a highlight of my year.&quot;</li>
-                        <li>&quot;Happiest Birthday! Keep that exact smile going all year — it suits you way too well.&quot;</li>
-                    </ul>
-
-                    <h2 className="text-3xl font-bold mt-12 mb-6 text-primary">💬 Reply-Starter Wishes (So They Don&apos;t Just Say &quot;Thanks!&quot;)</h2>
-                    <p className="mb-4 text-foreground/70">The #1 mistake is sending a text that ends the chat. Use one of these conversation-starters instead:</p>
-                    <ul className="space-y-4 mb-8 text-foreground/80 list-disc pl-6 leading-relaxed">
-                        <li>&quot;Happy Birthday!! Okay serious question: what cake flavour won the birthday spot this year? 🍰&quot;</li>
-                        <li>&quot;Happy Birthday! Rate your day out of 10 so far — and if it&apos;s under a 9, coffee/dessert is officially on me.&quot;</li>
-                        <li>&quot;Happiest Birthday! Tell me you&apos;re actually taking the day off and doing something fun today?&quot;</li>
-                        <li>&quot;Happy Birthday! You get one guilt-free birthday wish today — what are you wishing for first?&quot;</li>
-                        <li>&quot;Happy Birthday! I owe you a birthday treat next time I see you — pizza, iced coffee, or ice cream?&quot;</li>
-                    </ul>
-
-                    <h2 className="text-3xl font-bold mt-12 mb-6 text-secondary">😏 Confident &amp; Playfully Flirty Birthday Texts</h2>
-                    <p className="mb-4 text-foreground/70">Already bantering or flirting back and forth? Turn the charm up a notch:</p>
-                    <ul className="space-y-4 mb-8 text-foreground/80 list-disc pl-6 leading-relaxed">
-                        <li>&quot;Happy Birthday! I was going to play it cool today, then decided you deserve to know you&apos;re kind of unforgettable.&quot;</li>
-                        <li>&quot;Wishing you the best birthday ever — and if you need great company for round two of cake, my schedule is suspiciously clear 😊&quot;</li>
-                        <li>&quot;Happy Birthday to the person who lives rent-free in my head way more than I admit. Have an amazing night! 🎁&quot;</li>
-                        <li>&quot;Another year of you getting cuter? Honestly unfair to the rest of us. Happy Birthday!&quot;</li>
-                        <li>&quot;Happy Birthday! Consider this your official voucher for one coffee drive with me — redeemable anytime.&quot;</li>
-                    </ul>
-
-                    <h2 className="text-3xl font-bold mt-12 mb-6 text-gold">⏰ Midnight vs Evening: When Should You Text Your Crush?</h2>
-                    <p className="mb-6 text-foreground/80 leading-relaxed">
-                        Timing changes how your message lands! <strong>If you talk almost every day:</strong> send your wish between <strong>12:01 AM and 12:05 AM</strong> — it quietly shows they were on your mind. <strong>If you only talk occasionally:</strong> skip the crowded midnight rush and send your message around <strong>10:30 AM</strong> or <strong>8:30 PM</strong> (&quot;Saved my wish for the end of the day so it wouldn&apos;t get buried — hope you had the best birthday!&quot;). Evening birthday texts get 2x longer replies because their day has finally slowed down!
+                    <p className="text-xl mb-4 text-foreground/85 leading-relaxed font-medium">
+                        Sending a <strong>birthday wish to your crush</strong> is high-stakes texting: a dry <em>&quot;HBD!&quot;</em> disappears into fifty notifications, while an intense paragraph can feel too sudden. Tap <strong>📋 Copy</strong> on any of the <strong>100+ smooth, cute, flirty, and Hinglish birthday wishes for your crush</strong> below — organized for <em>her</em>, <em>him</em>, <em>secret crushes</em>, and <em>instant reply-starters</em>.
                     </p>
 
-                    <h2 className="text-3xl font-bold mt-12 mb-6 text-pink-500">💌 Cute Hinglish Birthday Wishes for Your Crush</h2>
-                    <ul className="space-y-4 mb-8 text-foreground/80 list-disc pl-6 leading-relaxed">
-                        <li>&quot;Happy Birthday! Sach bataun toh tumhari smile dekh kar hi aadha din acha ho jaata hai — keep shining always 🎂💗&quot;</li>
-                        <li>&quot;Happiest Birthday! Aaj ka din bilkul tumhari tarah sweet aur special hona chahiye — btw birthday treat kab mil rahi hai? 😊&quot;</li>
-                        <li>&quot;Happy Birthday! Zyada cheesy nahi bolunga/bolungi, par tumse baat karna genuinely din ka best part hota hai.&quot;</li>
-                        <li>&quot;Janamdin mubarak! Ek coffee treat meri taraf se pending rahi — jab bolo tab chalte hain ☕🎈&quot;</li>
-                        <li>&quot;Happy Birthday! Sab log &apos;HBD&apos; bhej rahe honge, toh socha kuch thoda khaas bheju — hope today makes you smile non-stop!&quot;</li>
-                    </ul>
+                    <CopyWishJumpNav
+                        items={[
+                            { id: "sweet-subtle", label: "💗 Sweet & Subtle" },
+                            { id: "for-her", label: "🌸 For Female Crush (Her)" },
+                            { id: "for-him", label: "💙 For Male Crush (Him)" },
+                            { id: "flirty", label: "😏 Flirty Texts" },
+                            { id: "reply-starters", label: "💬 Reply-Starters" },
+                            { id: "secret-crush", label: "🙈 Secret Crush" },
+                            { id: "english-hinglish", label: "🇮🇳 Simple English & Hinglish" },
+                            { id: "short-captions", label: "📱 1-Line DM / Story" },
+                        ]}
+                    />
 
-                    <h2 className="text-3xl font-bold mt-12 mb-6">🎈 Stand Out Instantly: Send a Cute 30-Second Game Link</h2>
-                    <p className="mb-6 text-foreground/80 leading-relaxed">Want a 100% guaranteed &quot;OMG wait how did you make this?!&quot; reply? Hide 3 cute compliments inside <Link href="/games/balloon-pop" className="text-primary hover:text-secondary">Love-Note Balloons</Link>, send a virtual cake they blow out on their phone with <Link href="/games/blow-the-candles" className="text-primary hover:text-secondary">Blow the Candles</Link>, or if things are already getting romantic, try <Link href="/games/hold-my-hand" className="text-primary hover:text-secondary">Hold My Hand (Heartbeat Sync)</Link>. You can also explore our <Link href="/blog/romantic-wishes" className="text-primary hover:text-secondary">romantic birthday wishes guide</Link> for more inspiration.</p>
+                    <CopyWishSection
+                        id="sweet-subtle"
+                        heading="💗 Sweet & Subtle Birthday Wishes for Your Crush (Zero Awkwardness)"
+                        intro="Warm, effortless lines that quietly say 'you're special to me' while keeping things completely natural:"
+                        gameCta={{ label: "🎈 Hide 3 sweet notes inside floating Love-Note Balloons", href: "/games/balloon-pop" }}
+                        wishes={[
+                            "Happy Birthday! Just wanted to say the world definitely got a little brighter the day you showed up. Hope you have the best day 🎉",
+                            "Hey, Happy Birthday! You deserve all the good energy today and all year — hope someone spoils you with your favourite cake 🎂",
+                            "Happy Birthday to someone who effortlessly makes every room (and group chat) better just by being in it.",
+                            "Wishing the happiest birthday to my favourite notification. Hope your year ahead is everything you've been hoping for!",
+                            "Happy Birthday! Not to be dramatic, but getting to know you has genuinely been one of the highlights of my year.",
+                            "Happiest Birthday! Keep that exact smile going all year — it suits you way too well 😊",
+                            "Happy Birthday! I hope today gives you back even half the warmth and good vibes you casually give everyone else.",
+                            "Wishing a very Happy Birthday to someone who is impossible not to like. Enjoy every minute of tonight! 🎉",
+                            "Happy Birthday! May your coffee be perfect, your phone be full of love, and your cake slice be ridiculously big today 🍰",
+                            "Hey birthday star — hope this new chapter brings you big wins, calm nights, and reasons to laugh every single day.",
+                            "Happy Birthday! Some people just make ordinary days feel lighter without even trying, and you're definitely one of them.",
+                            "Wishing you the happiest birthday! Stay exactly as genuine, funny, and cool as you already are.",
+                            "Happy Birthday! Saved a special wish for someone who genuinely deserves an unforgettable year ahead 🎈",
+                            "Happiest Birthday! Hope today feels like your favourite playlist on a zero-stress weekend.",
+                        ]}
+                    />
 
-                    <div className="my-16 p-8 rounded-3xl bg-gradient-to-br from-pink-500/20 to-purple-500/20 border border-pink-500/20 text-center">
+                    <CopyWishSection
+                        id="for-her"
+                        heading="🌸 Birthday Wishes for Female Crush (For Girl / Her — Cute & Heart-Touching)"
+                        intro="Thoughtful, respectful, and heart-touching birthday wishes for the girl you like — sweet enough to make her smile twice at her screen:"
+                        gameCta={{ label: "🕯️ Send her a virtual 3-tier birthday cake she can blow out on her phone", href: "/games/blow-the-candles" }}
+                        wishes={[
+                            "Happy Birthday to the girl whose smile can fix a Monday in two seconds flat — hope today treats you like absolute royalty 🎂💗",
+                            "Happiest Birthday! You carry the rarest mix of kindness, grace, and chaotic humour — never change a single thing.",
+                            "Happy Birthday! I don't know how you manage to look effortless and brighten everyone's mood at the same time, but keep doing it.",
+                            "Wishing the happiest birthday to a girl who deserves soft days, loud laughs, and every dream on her vision board coming true 🎉",
+                            "Happy Birthday! Every conversation with you somehow ends up being the best part of my day. Hope tonight is magical for you.",
+                            "To the prettiest smile I know — Happy Birthday! May this year spoil you with good food, great trips, and zero stress.",
+                            "Happy Birthday! You have a quiet warmth that people remember long after talking to you. Wishing you the sweetest celebration 🎈",
+                            "Happiest Birthday! Hope you eat your favourite dessert, take a hundred cute photos, and smile non-stop today.",
+                            "Happy Birthday to a girl who is genuinely one of a kind — smart, kind-hearted, and effortlessly unforgettable.",
+                            "Wishing you the happiest birthday! If good energy were a currency, you'd easily be the richest person in the room 😊",
+                            "Happy Birthday! Thank you for always bringing calm, laughter, and genuine kindness wherever you go. Have the best night!",
+                            "Happiest Birthday! May your eyeliner be sharp, your cake be chocolatey, and your year ahead be pure happiness 🎂",
+                            "Happy Birthday to someone I genuinely admire more every time we talk — hope today makes you feel as special as you are.",
+                            "Wishing a beautiful birthday to my favourite person to run into — enjoy your day to the fullest! ❤️",
+                        ]}
+                    />
+
+                    <CopyWishSection
+                        id="for-him"
+                        heading="💙 Birthday Wishes for Male Crush (For Boy / Him — Smooth & Charming)"
+                        intro="Cool, confident, and genuinely warm birthday texts for the guy you have a crush on — zero cliché, 100% memorable:"
+                        gameCta={{ label: "🎡 Let him spin a custom Birthday Treat Wheel on WhatsApp", href: "/games/spin-the-wheel" }}
+                        wishes={[
+                            "Happy Birthday to the guy who somehow makes every conversation ten times funnier — hope you celebrate big tonight! 🎉",
+                            "Happiest Birthday! You're effortlessly cool, genuinely kind, and way better company than you probably realize 😊",
+                            "Happy Birthday! Wishing you big wins, great late-night food, and a year that matches your energy 🎂",
+                            "Hey, Happy Birthday! Not going to lie, seeing your name pop up on my screen always puts me in a better mood.",
+                            "Happy Birthday to someone who always knows how to make people laugh without even trying. Have an awesome night!",
+                            "Wishing the happiest birthday to my favourite person to talk to — hope someone treats you to your favourite meal today 🍕",
+                            "Happy Birthday! Keep chasing those big goals of yours; watching your focus and humour at the same time is pretty impressive.",
+                            "Happiest Birthday! Officially granting you a 24-hour pass to brag, eat extra cake, and skip every boring responsibility 🎈",
+                            "Happy Birthday to one of the sharpest, funniest guys I know — hope this year brings everything you've been working quietly toward.",
+                            "Hey birthday boy, hope your day is packed with good music, real friends, and at least one unforgettable surprise!",
+                            "Happy Birthday! You have that rare energy that makes everyone around you feel comfortable right away. Enjoy your day!",
+                            "Wishing you a super Happy Birthday — don't forget to save me a story from tonight's celebration 😊",
+                            "Happy Birthday! Somehow you keep levelling up every year — hope today is easily a 10/10.",
+                            "Happiest Birthday to the guy whose jokes live rent-free in my head way longer than they should 🎉",
+                        ]}
+                    />
+
+                    <CopyWishSection
+                        id="flirty"
+                        heading="😏 Flirty Birthday Wishes for a Crush (Playful, Confident & Magnetic)"
+                        intro="Already trading banter, late-night reels, or eye contact? Turn the charm up a notch without crossing into cringe:"
+                        gameCta={{ label: "🫶 Already close? Send a Hold My Hand Heartbeat Sync link", href: "/games/hold-my-hand" }}
+                        wishes={[
+                            "Happy Birthday! I was going to play it cool today, then decided you deserve to know you're kind of unforgettable 😊",
+                            "Wishing you the best birthday ever — and if you need great company for round two of cake, my schedule is suspiciously clear 🍰",
+                            "Happy Birthday to the person who lives rent-free in my head way more often than I admit. Have an amazing night! 🎁",
+                            "Another year of you getting even more attractive? Honestly unfair to the rest of us. Happy Birthday!",
+                            "Happy Birthday! Consider this your official voucher for one coffee or ice-cream drive with me — redeemable anytime ☕",
+                            "Happiest Birthday! I didn't get you a gift box because my presence in your DMs is clearly hard to top 😉",
+                            "Happy Birthday! Stop distracting me just by existing and go have the best celebration tonight 🎉",
+                            "Wishing a very Happy Birthday to my favourite excuse to check my phone. Hope tonight spoils you properly!",
+                            "Happy Birthday! Make a good wish before blowing out the candles — bonus points if I'm somewhere in your plans this year 😊",
+                            "Happiest Birthday! Fair warning: I'm definitely claiming a private birthday coffee treat with you sometime this week.",
+                            "Happy Birthday to someone who looks way too good to be stressing about anything today. Go have fun! 🎂",
+                            "Hey birthday star — save one dance or one slice of cake for me, deal?",
+                            "Happy Birthday! You're dangerously easy to talk to, so consider yourself warned for the year ahead 😉",
+                            "Happiest Birthday! Let's skip the boring 'HBD' — when am I taking you out for a proper birthday dessert?",
+                        ]}
+                    />
+
+                    <CopyWishSection
+                        id="reply-starters"
+                        heading="💬 Reply-Starter Crush Birthday Wishes (Guaranteed Conversation!)"
+                        intro="The #1 mistake is sending a wish that only lets them reply 'Thanks!!'. End with an effortless question so a real chat starts naturally:"
+                        wishes={[
+                            "Happy Birthday!! Okay serious question: what cake flavour won the official birthday spot this year? 🍰",
+                            "Happy Birthday! Rate your day out of 10 so far — and if it's under a 9, coffee or dessert is officially on me.",
+                            "Happiest Birthday! Tell me you're actually taking a break and doing something fun today?",
+                            "Happy Birthday! You get one guilt-free birthday wish today — what's the very first food on your cheat-day menu?",
+                            "Happy Birthday! I owe you a birthday treat next time we meet — pizza, iced coffee, or ice cream? Pick wisely ☕🍕",
+                            "Saved my wish for a quiet moment so it wouldn't get lost in the midnight rush — Happy Birthday! How has the day been treating you?",
+                            "Happy Birthday! Quick poll: big loud party tonight or cozy food run with your favourite people?",
+                            "Happiest Birthday! What's one chaotic or exciting thing on your bucket list for this new age?",
+                            "Happy Birthday! Did anyone actually manage to surprise you at midnight, or did you see it coming?",
+                            "Happy Birthday! If today had a theme song, which track from your playlist would win? 🎶",
+                            "Happiest Birthday! Be honest — how many 'HBD' texts have you copied 'Thank youuu' to so far today? 😂",
+                            "Happy Birthday! Tell me someone already got you your favourite snack today, otherwise I'm stepping in 🧁",
+                        ]}
+                    />
+
+                    <CopyWishSection
+                        id="secret-crush"
+                        heading="🙈 Secret & One-Sided Crush Birthday Wishes (Low-Key & Safe)"
+                        intro="Perfect when you barely talk yet, share a classroom or office group, or want a warm DM that leaves a great impression with zero pressure:"
+                        wishes={[
+                            "Hey, Happy Birthday! Hope you have a really great day filled with good food and your favourite people 🎂",
+                            "Happy Birthday! We haven't talked a ton lately, so just wanted to drop by and wish you an awesome year ahead 🎉",
+                            "Wishing you a very Happy Birthday! Always appreciate your positive vibe around here — enjoy your celebration!",
+                            "Happy Birthday! Hope this year brings you big wins, exciting plans, and plenty of reasons to smile.",
+                            "Hey! Saw it's your birthday today — hope it's been an easy, happy 10/10 day so far 😊",
+                            "Happy Birthday! Wishing you good health, calm days, and everything you've been quietly working toward this year 🎈",
+                            "Happiest Birthday! Hope you get to log off early and celebrate properly with cake tonight.",
+                            "Happy Birthday! Just a quick note to wish one of the nicest people I know a genuinely wonderful year ahead.",
+                            "Wishing you the happiest birthday! May this new year surprise you in all the best ways.",
+                            "Happy Birthday! Hope today treats you well — enjoy every bit of the cake and celebration 🎉",
+                            "Hey, Happy Birthday! Sending lots of good energy your way for the year ahead.",
+                            "Happiest Birthday! Hope your day is every bit as chill and bright as your vibe.",
+                        ]}
+                    />
+
+                    <CopyWishSection
+                        id="english-hinglish"
+                        heading="🇮🇳 Crush Ko Birthday Wish Kaise Kare — Simple English Text & Cute Hinglish"
+                        intro="Searching 'crush ko birthday wish kaise kare in English text' or natural WhatsApp Hinglish? Copy these clean, modern Indian-friendly messages:"
+                        gameCta={{ label: "🎁 Build a free 2-minute interactive surprise link with Cuppy AI (Hinglish + English)", href: "/create" }}
+                        wishes={[
+                            "Happy Birthday! You have the best smile and the nicest vibe — I hope today makes you super happy 🎂",
+                            "Wishing a very Happy Birthday to someone truly special! May all your dreams come true this year 🎉",
+                            "Happy Birthday! Talking to you always makes my day better. Enjoy your cake and celebration tonight!",
+                            "Hey, Happy Birthday! Stay as sweet, genuine, and amazing as you always are 😊",
+                            "Happy Birthday! I hope this year brings you big success, peace of mind, and endless reasons to smile.",
+                            "Wishing you the happiest birthday! Let's catch up over coffee soon — your birthday treat is on me ☕",
+                            "Happy Birthday to someone who stands out without even trying. Have a wonderful day ahead! 🎈",
+                            "Happy Birthday! Sach bataun toh tumhari smile dekh kar hi aadha din acha ho jaata hai — hamesha aise hi khush raho 🎂💗",
+                            "Happiest Birthday! Aaj ka din bilkul tumhari tarah sweet aur special hona chahiye — waise birthday treat kab mil rahi hai? 😊",
+                            "Happy Birthday! Zyada cheesy nahi bolunga, par tumse baat karna genuinely mere din ka best part hota hai.",
+                            "Janamdin mubarak! Ek cold coffee ya dessert treat meri taraf se pakki rahi — jab bolo tab chalte hain ☕🎈",
+                            "Happy Birthday! Sab log plain 'HBD' bhej rahe honge, toh socha thoda dil se wish karu — hope aaj tum non-stop smile karo!",
+                            "Happiest Birthday! Tumhara vibe itna effortlessly acha hai ki bina wish kiye rehna impossible tha — have the best night! 🎉",
+                            "Happy Birthday! Raat ke 12 baje wali bheed chhod di taaki mera message aaram se padho — kaisa gaya aaj ka din? 😊",
+                        ]}
+                    />
+
+                    <CopyWishSection
+                        id="short-captions"
+                        heading="📱 Short 1-Line Crush Birthday Wishes (Instagram Story, Snap & Quick DM)"
+                        intro="Short, aesthetic one-liners when less is more:"
+                        wishes={[
+                            "Happy Birthday to my favourite notification 🎂",
+                            "Another year of you effortlessly stealing the spotlight — Happy Birthday! 🎉",
+                            "Happiest Birthday to the best smile on my timeline 😊",
+                            "Main-character energy all year — Happy Birthday! 🎈",
+                            "Wishing the happiest birthday to someone genuinely unforgettable ❤️",
+                            "Hope today spoils you the exact way you deserve. Happy Birthday! 🍰",
+                            "Happy Birthday! Save me a slice (and five minutes to catch up) ☕",
+                            "To good music, late drives, and your best year yet — Happy Birthday! 🎉",
+                            "Low-key my favourite person to talk to. Happiest Birthday! 😊",
+                            "Happy Birthday! Keep shining the exact way you do 🎂",
+                        ]}
+                    />
+
+                    <h2 className="text-3xl font-bold mt-12 mb-4 text-gold">⏰ Midnight (12:00 AM) vs Evening: Best Time to Text Your Crush</h2>
+                    <p className="mb-6 text-foreground/80 leading-relaxed">
+                        Timing changes how your wish lands! <strong>If you already talk or snap almost daily:</strong> send your message between <strong>12:01 AM and 12:04 AM</strong> — it quietly shows they were on your mind. <strong>If you only talk occasionally:</strong> skip the crowded midnight rush and text around <strong>10:30 AM</strong> or <strong>8:30 PM</strong> — evening birthday messages get <strong>2× longer replies</strong> because their notifications have finally calmed down!
+                    </p>
+
+                    <h2 className="text-3xl font-bold mt-12 mb-4">🎈 Want an Instant &quot;OMG How Did You Make This?!&quot; Reply?</h2>
+                    <p className="mb-6 text-foreground/80 leading-relaxed">
+                        Plain text gets a &quot;Thank you!&quot;, while a playful 30-second interactive link starts a real conversation every single time. Hide 3 light compliments inside <Link href="/games/balloon-pop" className="text-primary hover:text-secondary">Love-Note Balloons</Link>, send a virtual 3-tier cake they blow out using their phone mic with <Link href="/games/blow-the-candles" className="text-primary hover:text-secondary">Blow the Candles</Link>, or if things are already romantic, explore <Link href="/games/hold-my-hand" className="text-primary hover:text-secondary">Hold My Hand (Heartbeat Sync)</Link> and our <Link href="/blog/romantic-wishes" className="text-primary hover:text-secondary">romantic birthday wishes guide</Link>.
+                    </p>
+
+                    <div className="my-12 p-8 rounded-3xl bg-gradient-to-br from-pink-500/20 to-purple-500/20 border border-pink-500/20 text-center">
                         <Heart className="w-8 h-8 mx-auto mb-4 text-pink-500" />
-                        <h3 className="text-2xl font-bold mb-4">Make Your Crush Smile in Seconds</h3>
-                        <p className="mb-6 text-foreground/80 text-lg">Create a playful, low-pressure interactive birthday link they&apos;ll actually remember.</p>
+                        <h3 className="text-2xl font-bold mb-3">Make Your Crush Smile in 60 Seconds</h3>
+                        <p className="mb-6 text-foreground/80 text-lg">Create a free, no-login interactive birthday link on WhatsApp or Instagram — private &amp; ad-free for them.</p>
                         <Link href="/create">
                             <button className="px-8 py-4 bg-pink-500 text-white font-bold rounded-full hover:shadow-[0_0_20px_rgba(236,72,153,0.5)] transition-all">
-                                Create a Crush-Worthy Wish
+                                Create a Free Crush Surprise Link
                             </button>
                         </Link>
                     </div>
@@ -776,12 +931,12 @@ const SEO_BLOG: Record<string, { title: string; description: string }> = {
         description: "Copy warm, professional & funny birthday messages for coworkers, Slack/Teams channels, remote teammates & bosses — plus Hinglish office wishes.",
     },
     "birthday-wishes-for-crush": {
-        title: "75+ Cute Birthday Wishes for Your Crush (Subtle & Smooth)",
-        description: "Wondering how to say happy birthday to your crush without being awkward? Copy sweet, subtle, flirty & Hinglish birthday texts that start a chat.",
+        title: "100+ Birthday Wishes for Crush — Cute, Flirty & Copy-Paste",
+        description: "100+ copy-paste birthday wishes for your crush (for her, for him, flirty, secret crush & simple Hinglish/English text) — 1-tap copy for WhatsApp & Instagram!",
     },
     "long-distance-birthday-ideas": {
-        title: "Long-Distance Birthday Surprise Ideas That Feel Close",
-        description: "Bridge the miles with creative long-distance birthday surprise ideas — midnight countdowns, heartbeat sync links, sky lanterns & voice-note cards.",
+        title: "10 Long-Distance Birthday Surprise Ideas (Free Online Link)",
+        description: "Bridge the miles with 10 creative long-distance birthday surprise ideas — midnight countdowns, heartbeat sync links, virtual mic cake & copy-paste wishes.",
     },
 };
 

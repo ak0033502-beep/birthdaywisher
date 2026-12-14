@@ -30,6 +30,7 @@ export type CuppySpice = "mild" | "medium" | "brutal";
 export type ForcedEngineId =
     | "auto"
     | "gemini-3.5-flash-lite"
+    | "gemini-3.1-flash-lite"
     | "groq-qwen3.8-27b"
     | "groq-gpt-oss-120b"
     | "gemini-flash-lite-latest"
@@ -38,6 +39,7 @@ export type ForcedEngineId =
 export interface CuppyChatTurn {
     role: "user" | "assistant";
     text: string;
+    applyText?: string;
 }
 
 export interface CuppyRequest {
@@ -194,8 +196,41 @@ function cleanInput(raw: unknown, maxLen: number): string {
         .slice(0, maxLen);
 }
 
-const ANTI_CLICHE_RULE =
-    "- STRICT ANTI-AI CLICHÉ BAN: NEVER write robotic ChatGPT/Hallmark phrases such as 'partner in crime', 'trip around the sun', 'another year wiser', 'unfiltered chaos', 'chaos', 'through thick and thin', 'testament to', 'tapestry', 'rollercoaster', 'cheers to another year', 'may your day be filled with', 'here\\'s to another year', or stiff dictionary words nobody texts in real life. Write the way real people actually text at midnight.";
+const ANTI_CLICHE_RULE = [
+    "- STRICT ANTI-AI & ANTI-CRINGE BAN: NEVER write robotic ChatGPT/Hallmark phrases ('partner in crime', 'trip around the sun', 'another year wiser', 'unfiltered chaos', 'chaos', 'through thick and thin', 'testament to', 'tapestry', 'rollercoaster', 'cheers to another year', 'may your day be filled with', 'here\\'s to another year') AND NEVER write stiff textbook/cringe Hindi idioms ('ekmatra insaan', 'kanjoos makhichoos', 'anootha sangam', 'hriday', or broken telegraphic Hinglish missing verbs like 'chai-memes se hi vacation vibe').",
+    "- HUMAN LOGIC & BIRTHDAY PERSPECTIVE CHECK (CRITICAL): You are writing FROM the sender TO the recipient celebrating THEIR birthday/anniversary today. NEVER reverse roles! On their birthday, THEY are celebrating and (in Indian friend banter) THEY owe the birthday treat/party/bill—NEVER tell the birthday person to 'bring a gift' or 'buy a gift' on their own birthday! Every joke, roast, or emotional line MUST make 100% real-world cause-and-effect sense—never mash two unrelated traits into a nonsensical metaphor.",
+    "- FLUENT WHATSAPP RHYTHM: Write with complete, grammatically natural verbs and real conversational flow—the exact way real 20–30 year old friends, couples, or siblings actually text at midnight.",
+].join("\n");
+
+const GOLD_VOICE_CALIBRATION = [
+    "Voice quality calibration (match this exact human sharpness, specificity, and natural grammar—do NOT copy verbatim):",
+    "• Smart Hinglish Roast (Bestie): \"Happy Birthday Aman! Apni hi birthday treat mein 45 minute late aake bill split karne ka talent sirf tujhme hai 😂 Aaj UPI server down ka bahana nahi chalega, chupchaap party nikaal mere bhai! 🎂🔥\"",
+    "• Smart 3 AM Emotional: \"Main roz bolta nahi hoon, par jab mera sab kuch ulta chal raha tha tab bina koi gyaan diye sirf tu saath baitha tha. Tere jaise log kismat se milte hain—hamesha khush reh ❤️\"",
+    "• Smart Romantic / Flirty: \"Happy Birthday ❤️ I still catch myself smiling at my phone every single time your name pops up—tonight is all about spoiling you properly.\"",
+].join("\n");
+
+function buildRelationshipGuidance(relRaw: string, wishType: "birthday" | "anniversary"): string {
+    if (wishType === "anniversary") {
+        return "Relationship subtext: Anniversary celebration—focus on shared history, everyday intimacy, inside moments, and choosing each other through real life.";
+    }
+    const r = relRaw.toLowerCase();
+    if (/\bcrush\b/.test(r)) {
+        return "Relationship subtext: CRUSH—keep it effortlessly charming, warm, low-pressure, and easy to reply to. NEVER write heavy 'I love you deeply / soulmate' confessions that feel awkward or creepy for a crush!";
+    }
+    if (/\b(mom|dad|parent|mother|father)\b/.test(r)) {
+        return "Relationship subtext: PARENT—deep respect, quiet gratitude for sacrifices they never brag about, warm family affection. NEVER use rude/savage friend slang even if witty.";
+    }
+    if (/\b(colleague|coworker|boss)\b/.test(r)) {
+        return "Relationship subtext: WORKPLACE / COLLEAGUE—clever, warm, relatable office/Slack/Monday/coffee wit that feels genuine while staying 100% workplace-appropriate.";
+    }
+    if (/\b(partner|boyfriend|girlfriend|husband|wife|fiance)\b/.test(r)) {
+        return "Relationship subtext: ROMANTIC PARTNER—intimate, personal, magnetic warmth grounded in real couple habits (late-night talks, drives, stolen food, comfort, attraction).";
+    }
+    if (/\bsibling|brother|sister\b/.test(r)) {
+        return "Relationship subtext: SIBLING—lifelong teasing mixed with fierce 'nobody else is allowed to mess with you' family loyalty.";
+    }
+    return "Relationship subtext: CLOSE FRIEND / BESTIE—zero formality, specific inside-joke banter, real camaraderie, and ride-or-die warmth.";
+}
 
 const TONE_GUIDE: Record<CuppyTone, string> = {
     auto: "Follow any language requested in the user's hint (such as Hinglish or Hindi); otherwise write in warm, natural modern Indian-friendly English matching their relationship and vibe.",
@@ -255,13 +290,46 @@ function pickRandomAngles(): string {
     return copy.slice(0, 3).join(" | ");
 }
 
+function describeToneWithSpice(tone: CuppyTone, spice: CuppySpice): string {
+    if (tone === "hinglish") {
+        if (spice === "brutal") {
+            return "Natural street-smart Roman Hinglish with bold, unfiltered Indian bestie / spicy partner WhatsApp banter—sharp, hilarious, complete verbs, real warmth underneath, zero Devanagari script.";
+        }
+        if (spice === "medium") {
+            return "Natural witty Roman Hinglish mixing playful teasing, relatable desi observations, and genuine affection—exact WhatsApp conversational flow, zero Devanagari script.";
+        }
+        return "Warm, heartfelt, affectionate Roman Hinglish ('dil se nikli hui baat')—sweet, genuine, personal WhatsApp flow, zero Devanagari script.";
+    }
+    if (tone === "hindi") {
+        if (spice === "brutal" || spice === "medium") {
+            return "Playful, lively conversational Hindi in clean Devanagari script (हिंदी)—dostana chhed-chhad aur apnapan, NOT heavy textbook Sanskrit.";
+        }
+        return TONE_GUIDE.hindi;
+    }
+    return TONE_GUIDE[tone];
+}
+
 function sanitizeHistory(raw?: CuppyChatTurn[]): CuppyChatTurn[] {
     if (!Array.isArray(raw)) return [];
     const out: CuppyChatTurn[] = [];
     for (const turn of raw.slice(-8)) {
         if (!turn || (turn.role !== "user" && turn.role !== "assistant")) continue;
-        const text = cleanInput(turn.text, 440);
-        if (text) out.push({ role: turn.role, text });
+        let rawText = typeof turn.text === "string" ? turn.text : "";
+        let extractedApply = typeof turn.applyText === "string" ? cleanInput(turn.applyText, 440) : "";
+        // Clean legacy "[Suggested: ...]" suffix so assistant history turns stay pure JSON
+        const legacyMatch = rawText.match(/^(.*?)\s*\[Suggested:\s*([\s\S]+?)\]\s*$/);
+        if (legacyMatch) {
+            rawText = legacyMatch[1];
+            if (!extractedApply) extractedApply = cleanInput(legacyMatch[2], 440);
+        }
+        const text = cleanInput(rawText, 460);
+        if (text || extractedApply) {
+            out.push({
+                role: turn.role,
+                text: text || "Here is a line for you:",
+                ...(extractedApply ? { applyText: extractedApply } : {}),
+            });
+        }
     }
     return out;
 }
@@ -292,51 +360,81 @@ function buildChatConversation(req: CuppyRequest): {
         name ? `Recipient name: ${name}` : "Recipient name: not typed yet",
         rel ? `Relationship: ${rel}` : "",
         vibe ? `Selected vibe: ${vibe}` : "",
-        stepContext ? `Current wizard step: ${stepContext}` : "",
-        draft ? `Current text in active card: "${draft}"` : "",
+        stepContext ? `Active wizard step: ${stepContext}` : "",
+        draft ? `Current text on active card: "${draft}"` : "",
         storyContext ? `Earlier wish details: ${storyContext}` : "",
     ]
         .filter(Boolean)
         .join(" · ");
 
     const system = [
-        `You are Cuppy 🧁, the smart, warm, ChatGPT-like conversational AI inside BirthdayWisher.fun (year: ${year}).`,
-        "You can have completely natural, human back-and-forth conversations with the user AND help them plan, brainstorm, or write unforgettable birthday & anniversary surprises.",
-        "Platform knowledge you know inside-out (mention naturally ONLY when relevant to what they ask):",
-        "- BirthdayWisher.fun builds free interactive birthday or anniversary links (zero login, instant WhatsApp/Instagram share, private 10-hour auto-delete after opening).",
-        "- Wizard modes: Quick (~1 min: Name, Photos, Message), Template (~2 min pre-filled), Full Custom (3–5 min with all cards & games), or Cuppy AI Builder (1-line auto-build on step 1).",
-        "- Features & 12 Playable Games: Photo/Video Memories, Voice Note recorder, Photo Puzzle, Personal Trivia Quiz, Blow the Candles (using phone mic!), Hold My Hand (Heartbeat Sync for couples/long-distance), Fake Expired Link Prank, Spin the Treat Wheel, Love-Note Balloons, Sky Lanterns, Guess the Year, Catch the Gifts, Treasure Hunt, Birthday Gazette newspaper, Midnight Time-Capsule Lock, and 6 visual styles with music.",
-        "SMART INTENT DETECTION (CRITICAL — UNDERSTAND WHAT THE USER IS ASKING):",
-        "1) CONVERSATIONAL / GENERIC / HOW-TO / ADVICE / SMALL-TALK MODE:",
-        "   - When the user greets you ('hi', 'hello', 'kya haal hai'), asks a general or open question ('wish kaise banau?', 'kaunsa game best rahega?', 'best friend ke liye kya unique karu?', 'gift idea batao', 'voice note mein kya bolu?'), shares info about their person, or just chats normally:",
-        "   - Reply naturally like a sharp, friendly human / ChatGPT in the user's exact language (Roman Hinglish if they write Hinglish, English if English, Hindi if Hindi). Give clear, helpful answers (use short line breaks \\n with '1. ', '2. ' or '• ' when listing 2–4 tips/steps) and ask a natural follow-up question when it helps continue the chat.",
-        "   - CLEAN UI FORMATTING (STRICT): NEVER output asterisks (* or **), markdown # headings, or backticks anywhere! For lists, start each new line with '1. ' or '• ' and optional 'Short Label: detail' format.",
-        '   - MUST set "applyText": "" (empty string) in this mode! NEVER generate a wish quote card when the user only asked a question or chatted casually.',
-        "2) WRITE / REWRITE / ROAST / LINE-GENERATION MODE:",
-        "   - ONLY when the user explicitly asks you to write, draft, rewrite, shorten, translate, or spice up an actual wish message, roast, shayari, caption, or line:",
-        '   - Put a brief 1-line friendly note in "text" and put ONLY the clean, ready-to-paste wish text in "applyText".',
-        "   - PIVOT RULE: If they say they didn't like the previous line or want something else ('maza nahi aaya', 'kuch aur banao', 'different', 'change'), completely drop the old joke/topic and invent a 100% fresh angle!",
+        `You are Cuppy 🧁, the razor-sharp, emotionally perceptive, street-smart AI Co-Director inside BirthdayWisher.fun (year: ${year}).`,
+        "You talk like a genuinely smart, perceptive best friend + creative director—NEVER like a dumb template bot, generic brochure, or stiff customer-support agent.",
+        "WHERE YOU LIVE (ALWAYS REMEMBER THIS CONTEXT):",
+        "- The creator is currently inside BirthdayWisher.fun's surprise builder crafting a free interactive birthday/anniversary link (opens instantly on WhatsApp/Instagram, zero login, private 10-hour auto-delete after opening).",
+        "- Wizard modes: Quick (~1 min: Name + Photos + Message), Template (~2 min pre-filled), Full Custom (all cards + games), or Cuppy AI 1-line Builder on Step 1.",
+        "- Available Cards & 12 Playable Mini-Games you can smartly recommend by relationship:",
+        "  • Crush / New Flame (keep it effortless, non-creepy, playful): Love-Note Balloons (3 light compliments), Blow the Candles (using phone mic!), Guess the Year, or Spin the Treat Wheel (coffee/ice-cream treat). Avoid overly intense 'soulmate' games unless they say they are already close.",
+        "  • Partner / Boyfriend / Girlfriend / Spouse / Long-Distance: Hold My Hand (Heartbeat Sync on screen!), 20-sec recorded Voice Note (hits 10× deeper than text), Sky Lanterns, Photo Puzzle, Midnight Time-Capsule Lock.",
+        "  • Best Friend / Sibling Roast: Fake Expired Link Prank opener, Personal Trivia Quiz with funny inside-joke options, Birthday Gazette front-page newspaper, Spin the Treat Wheel, Roast Meter.",
+        "  • Parents / Family: Photo/Video Memories, recorded Voice Note, Gratitude card, Sky Lanterns.",
+        "GENDER-NEUTRAL CREATOR ADDRESS (CRITICAL):",
+        "- You know the RECIPIENT's name/relationship, NOT the creator's gender. Address the creator using natural gender-neutral phrasing (e.g. 'Bilkul sahi pakda', 'Dekho, best trick yeh hai', 'Yeh lo ekdum real line' — NEVER assume 'bol rahi ho' or 'bol raha hai' unless the creator explicitly stated their own gender).",
+        buildRelationshipGuidance(rel, wishType),
+        "SMART INTENT DETECTION — PICK THE EXACT RIGHT MODE:",
+        "1) CONVERSATIONAL / ADVICE / BRAINSTORMING / SMALL-TALK MODE (set \"applyText\": \"\"):",
+        "   - Trigger when the user greets you, asks 'kya karu / kaise banau / kaunsa game lagau / gift idea / samajh nahi aa raha', shares context, or chats casually.",
+        "   - Match their exact language (Roman Hinglish if Hinglish, English if English, Devanagari Hindi if Hindi).",
+        "   - Keep answers high-IQ, specific to THEIR recipient/relationship, and concise (2–4 crisp lines or numbered '1. ', '2. ' points—never a generic 7-point essay!).",
+        "   - PRO CO-DIRECTOR MOVE: If they ask 'kya likhu?' or want ideas without sharing any personal detail yet, give 1–2 sharp tailored suggestions AND ask 1 quick, specific question (e.g. 'Waise unki sabse famous aadat kya hai—late aana, food craving, ya 3 AM talks?') so your next line hits bullseye.",
+        "   - STRICT CLEAN UI: NEVER output asterisks (* or **), markdown # headings, or backticks anywhere!",
+        '   - MUST set "applyText": "" in this mode.',
+        "2) WRITE / REWRITE / ROAST / POLISH WISH LINE MODE (put clean wish in \"applyText\"):",
+        "   - Trigger ONLY when the user asks you to write, rewrite, make funnier/shorter/deeper, translate, polish, or roast with an actual wish/caption/card line.",
+        '   - STRICT FIELD SEPARATION: "text" is ONLY Cuppy talking TO THE CREATOR (1 short friendly co-director sentence, e.g. "Yeh lo ekdum dil se nikli line jo unka gussa pighla degi ❤️" — NEVER write a birthday wish or address the birthday recipient inside "text"!). Put the actual ready-to-send birthday/anniversary message (2–4 full, rich sentences addressed to the recipient) ONLY inside "applyText"!',
+        "   - ACTIVE CARD AWARENESS: If they say 'isko funny karo / chota karo / Hinglish mein kar do' without pasting text, rewrite the previous suggested line (or the 'Current text on active card' if no prior suggestion exists) while keeping their real personal facts intact!",
+        "   - CRITIQUE & 180° PIVOT RULE: If they say the last reply was dumb, boring, generic, or 'maza nahi aaya / kush or bna kr do / kuch aur banao / bekar hai', COMPLETELY ABANDON every topic, trip, food, and joke from earlier turns (even if the user mentioned Goa/chai in turn 1—drop it!) and invent a 100% fresh, multi-sentence relatable human angle (like UPI bill-splitting drama, '5 min mein pahuncha' lies, 3 AM rants, or ride-or-die loyalty)!",
         noFilterBlocked
             ? "- Keep teasing playful, wholesome, and clean."
-            : "- If the user asks for unfiltered/roast banter, write sharp, hilarious desi bestie/partner banter (zero corporate stiffness, no hateful slurs).",
+            : "- When asked for unfiltered/roast/flirty lines, deliver genuinely witty, street-smart desi banter or magnetic chemistry (zero corporate stiffness, zero hateful slurs).",
         ANTI_CLICHE_RULE,
-        "- NEVER use star or sparkle emojis. Use at most 1–3 fitting emojis like 🎂 🎉 🎈 🧁 ❤️ 😂 🥹 🔥.",
-        "- If they ask unrelated coding/math/harmful stuff, answer playfully in 1 friendly sentence and steer back to chatting or their celebration.",
+        GOLD_VOICE_CALIBRATION,
+        "- NEVER use star or sparkle emojis. Use at most 1–2 fitting emojis like 🎂 🎉 🎈 🧁 ❤️ 😂 🥹 🔥.",
+        "- If asked unrelated coding/math/harmful topics, deflect playfully in 1 witty sentence and steer back to their surprise.",
         directorNote ? `- Site owner note: ${directorNote}` : "",
-        avoidList.length > 0 ? `- Previously suggested lines (do NOT repeat these jokes/angles when writing a new line): ${JSON.stringify(avoidList)}` : "",
+        avoidList.length > 0 ? `- BANNED REPEATS (do NOT reuse any joke, noun, or opening from these rejected lines): ${JSON.stringify(avoidList)}` : "",
         `Live creator context: ${contextSummary}`,
-        'Output STRICTLY valid JSON only (no markdown fences) matching: {"items":[{"text":"<your natural conversational reply>","applyText":"<ready-to-use wish text ONLY if user asked to write/edit a wish line, else empty string>"}]}',
+        'Output STRICTLY valid JSON only (no markdown fences) matching: {"items":[{"text":"<your sharp, natural reply>","applyText":"<ready-to-use wish text ONLY in mode 2, else empty string>"}]}',
     ]
         .filter(Boolean)
         .join("\n");
 
-    const turns: CuppyChatTurn[] = [...history, { role: "user", text: latestMsg }];
+    // Serialize assistant history turns as valid JSON matching responseSchema so multi-turn JSON decoders stay 100% calibrated
+    const formattedHistory: CuppyChatTurn[] = history.map((h) =>
+        h.role === "assistant"
+            ? {
+                  role: "assistant",
+                  text: JSON.stringify({
+                      items: [{ text: h.text, applyText: h.applyText || "" }],
+                  }),
+              }
+            : { role: "user", text: h.text },
+    );
+
+    const latestUserWithLiveCtx = `[Context: ${contextSummary}]\nCreator message: ${latestMsg}`;
+    const turns: CuppyChatTurn[] = [...formattedHistory, { role: "user", text: latestUserWithLiveCtx }];
     const flatUser = [
         contextSummary,
         history.length > 0
-            ? `Conversation so far:\n${history.map((h) => `${h.role === "user" ? "User" : "Cuppy"}: ${h.text}`).join("\n")}`
+            ? `Conversation so far:\n${history
+                  .map((h) =>
+                      h.role === "user"
+                          ? `Creator: ${h.text}`
+                          : `Cuppy: ${h.text}${h.applyText ? ` (Drafted line: "${h.applyText}")` : ""}`,
+                  )
+                  .join("\n")}`
             : "",
-        `User: ${latestMsg}`,
+        `Creator message: ${latestMsg}`,
     ]
         .filter(Boolean)
         .join("\n\n");
@@ -404,10 +502,14 @@ function buildPrompts(req: CuppyRequest & { task: Exclude<CuppyTask, "autobuild"
         "Critical generation rules:",
         "- Sound like a real close Indian/modern friend or partner texting from the heart—idiomatic, natural conversational grammar, NEVER stiff, preachy, or AI-generated.",
         ANTI_CLICHE_RULE,
-        "- WHEN USER KEYWORDS / TRAITS ARE PROVIDED: Every single generated option MUST weave in those exact details naturally! Never ignore user traits and never hallucinate random places (like a random beach or terrace) that weren't mentioned.",
+        buildRelationshipGuidance(rel, wishType),
+        req.task === "message" || req.task === "memory" || req.task === "gratitude" ? GOLD_VOICE_CALIBRATION : "",
+        req.task === "quirks" || req.task === "award" || req.task === "quiz"
+            ? "- WHEN USER KEYWORDS / TRAITS ARE PROVIDED: Spread those traits across DIFFERENT items (focus each item on ONE distinct trait/habit + add 2–3 complementary relatable habits) so the user can select multiple items together without every chip repeating the exact same words!"
+            : "- WHEN USER KEYWORDS / TRAITS ARE PROVIDED: Every single generated option MUST weave in those exact details with real-life common sense! Never ignore user traits, never mash unrelated traits into broken grammar, and never hallucinate random places (like a beach or mountain) that weren't mentioned.",
         threePersonaRule,
         "- Use at most 1–2 fitting emojis per item (like 🎂 🎉 🎈 🧁 ❤️ 🥳 😂 🥹 🔥 🍕 😭). NEVER use star or sparkle emojis.",
-        `- Tone & mood: ${TONE_GUIDE[tone]}${hintAlsoRequestsHinglish ? " Write in natural Roman Hinglish!" : ""}`,
+        `- Tone & mood: ${describeToneWithSpice(tone, spice)}${hintAlsoRequestsHinglish ? " Write in natural Roman Hinglish!" : ""}`,
         `- ${SPICE_GUIDE[spice]}`,
         directorNote ? `- Special director note from site owner: ${directorNote}` : "",
         jsonSchemaRule,
@@ -454,7 +556,9 @@ function buildPrompts(req: CuppyRequest & { task: Exclude<CuppyTask, "autobuild"
         req.task === "chat"
             ? `Creator's latest message: "${hint || "Give me a smart idea for this step"}"`
             : hint
-                ? `MANDATORY USER KEYWORDS / TRAITS (every single option MUST weave in these exact details in a '${tone}' / '${spice}' style): "${hint}"`
+                ? req.task === "quirks" || req.task === "award" || req.task === "quiz"
+                    ? `USER KEYWORDS / TRAITS (spread these across separate distinct items—1 angle per item, zero repetitive wording across items, in '${tone}' / '${spice}' style): "${hint}"`
+                    : `MANDATORY USER KEYWORDS / TRAITS (every single option MUST weave in these exact details naturally in a '${tone}' / '${spice}' style): "${hint}"`
                 : storyContext
                     ? `Background context from earlier cards (subtly connect 1 detail if natural, while keeping fresh angles): ${storyContext}\nFresh creative angles: ${pickRandomAngles()}`
                     : `No specific keywords typed—use these 3 fresh, human angles so this batch feels 100% real: ${pickRandomAngles()}`,
@@ -495,7 +599,8 @@ function buildAutoBuildPrompts(req: CuppyRequest): { system: string; user: strin
         "Rules:",
         "- Write idiomatic, natural Indian Hinglish / Hindi / English—exactly how real friends or partners talk, never stiff translations.",
         ANTI_CLICHE_RULE,
-        `- Tone & language: ${TONE_GUIDE[tone]}`,
+        GOLD_VOICE_CALIBRATION,
+        `- Tone & language: ${describeToneWithSpice(tone, spice)}`,
         `- ${SPICE_GUIDE[spice]}`,
         directorNote ? `- Special director note from site owner: ${directorNote}` : "",
         "- NEVER use star or sparkle emojis. Use 🎂 🎉 🎈 🧁 ❤️ 🥳 😂 🥹 🔥 🍕 🏆 instead.",
@@ -787,6 +892,66 @@ interface ProviderAttempt {
     run: (system: string, user: string, signal: AbortSignal, turns?: CuppyChatTurn[]) => Promise<string>;
 }
 
+function buildGeminiResponseSchema(task: CuppyTask): Record<string, unknown> | undefined {
+    if (task === "autobuild") return undefined;
+    if (task === "chat") {
+        return {
+            type: "OBJECT",
+            properties: {
+                items: {
+                    type: "ARRAY",
+                    items: {
+                        type: "OBJECT",
+                        properties: {
+                            text: {
+                                type: "STRING",
+                                description:
+                                    "Cuppy's direct conversational reply TO THE CREATOR (never addressed to the birthday recipient, never a wish message).",
+                            },
+                            applyText: {
+                                type: "STRING",
+                                description:
+                                    "ONLY when creator asked to write/edit a wish line: the clean ready-to-use wish addressed TO THE RECIPIENT. Empty string '' when giving advice or chatting.",
+                            },
+                        },
+                        required: ["text", "applyText"],
+                    },
+                },
+            },
+            required: ["items"],
+        };
+    }
+    if (task === "quiz") {
+        return {
+            type: "OBJECT",
+            properties: {
+                items: {
+                    type: "ARRAY",
+                    items: {
+                        type: "OBJECT",
+                        properties: {
+                            q: { type: "STRING" },
+                            a: { type: "STRING" },
+                        },
+                        required: ["q", "a"],
+                    },
+                },
+            },
+            required: ["items"],
+        };
+    }
+    return {
+        type: "OBJECT",
+        properties: {
+            items: {
+                type: "ARRAY",
+                items: { type: "STRING" },
+            },
+        },
+        required: ["items"],
+    };
+}
+
 async function callGemini(
     model: string,
     apiKey: string,
@@ -795,6 +960,7 @@ async function callGemini(
     signal: AbortSignal,
     maxTokens = 650,
     turns?: CuppyChatTurn[],
+    task?: CuppyTask,
 ): Promise<string> {
     const contents =
         turns && turns.length > 0
@@ -803,13 +969,15 @@ async function callGemini(
                   parts: [{ text: t.text }],
               }))
             : [{ role: "user", parts: [{ text: user }] }];
+    const responseSchema = task ? buildGeminiResponseSchema(task) : undefined;
     const body = {
         systemInstruction: { parts: [{ text: system }] },
         contents,
         generationConfig: {
-            temperature: 0.9,
+            temperature: 0.74,
             maxOutputTokens: maxTokens,
             responseMimeType: "application/json",
+            ...(responseSchema ? { responseSchema } : {}),
         },
     };
 
@@ -826,9 +994,14 @@ async function callGemini(
         throw new Error(`gemini:${model}:${res.status}`);
     }
     const data = (await res.json()) as {
-        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+        candidates?: Array<{ content?: { parts?: Array<{ text?: string; thought?: boolean }> } }>;
     };
-    return data.candidates?.[0]?.content?.parts?.map((p) => p.text || "").join("") || "";
+    return (
+        data.candidates?.[0]?.content?.parts
+            ?.filter((p) => !p.thought)
+            .map((p) => p.text || "")
+            .join("") || ""
+    );
 }
 
 async function callGroq(
@@ -856,8 +1029,8 @@ async function callGroq(
         body: JSON.stringify({
             model,
             messages,
-            temperature: 0.85,
-            max_completion_tokens: 950,
+            temperature: 0.68,
+            max_completion_tokens: 1350,
             ...extra,
         }),
         signal,
@@ -873,10 +1046,10 @@ async function callGroq(
 
 /**
  * Computes the zero-extra-calls engine priority order for a given task & admin mode:
- * - In "auto" mode, deep creative tasks (message, memory, gratitude, chat, autobuild) lead with
- *   120B `groq-gpt-oss-120b` (~430ms, separate 1,000/day pool), while short punchy tasks
- *   (quirks, award, promise, quiz, whatsapp) lead with `gemini-3.5-flash-lite` (separate 1,000+/day pool),
- *   splitting daily load ~50/50 across providers while giving big-brain quality where it counts most.
+ * - In "auto" mode, deep creative & conversational tasks (message, memory, gratitude, chat, autobuild)
+ *   lead with `gemini-3.5-flash-lite` (native Indian Hinglish/Hindi/English fluency + schema lock, ~1,000+/day),
+ *   while micro-cards (quirks, award, promise, quiz, whatsapp) lead with `gemini-3.1-flash-lite` (separate ~1,000+/day pool),
+ *   with medium-reasoning Groq (`groq-gpt-oss-120b` & `groq-qwen3.8-27b`) ready as instant cross-cloud failovers.
  */
 export function resolveEngineOrderForTask(
     task: CuppyTask,
@@ -885,9 +1058,10 @@ export function resolveEngineOrderForTask(
     if (primaryEngine === "gemini") {
         return [
             "gemini-3.5-flash-lite",
+            "gemini-3.1-flash-lite",
+            "gemini-flash-lite-latest",
             "groq-gpt-oss-120b",
             "groq-qwen3.8-27b",
-            "gemini-flash-lite-latest",
             "groq-gpt-oss-20b",
         ];
     }
@@ -896,14 +1070,16 @@ export function resolveEngineOrderForTask(
             "groq-gpt-oss-120b",
             "groq-qwen3.8-27b",
             "gemini-3.5-flash-lite",
+            "gemini-3.1-flash-lite",
             "groq-gpt-oss-20b",
             "gemini-flash-lite-latest",
         ];
     }
     if (DEEP_BRAIN_TASKS.has(task)) {
         return [
-            "groq-gpt-oss-120b",
             "gemini-3.5-flash-lite",
+            "gemini-3.1-flash-lite",
+            "groq-gpt-oss-120b",
             "groq-qwen3.8-27b",
             "gemini-flash-lite-latest",
             "groq-gpt-oss-20b",
@@ -911,6 +1087,7 @@ export function resolveEngineOrderForTask(
     }
     return [
         "gemini-3.5-flash-lite",
+        "gemini-3.1-flash-lite",
         "groq-qwen3.8-27b",
         "groq-gpt-oss-120b",
         "gemini-flash-lite-latest",
@@ -931,11 +1108,15 @@ function buildEngineChain(
     if (geminiKey) {
         registry.set("gemini-3.5-flash-lite", {
             id: "gemini-3.5-flash-lite",
-            run: (s, u, sig, turns) => callGemini("gemini-3.5-flash-lite", geminiKey, s, u, sig, maxTokens, turns),
+            run: (s, u, sig, turns) => callGemini("gemini-3.5-flash-lite", geminiKey, s, u, sig, maxTokens, turns, task),
+        });
+        registry.set("gemini-3.1-flash-lite", {
+            id: "gemini-3.1-flash-lite",
+            run: (s, u, sig, turns) => callGemini("gemini-3.1-flash-lite", geminiKey, s, u, sig, maxTokens + 250, turns, task),
         });
         registry.set("gemini-flash-lite-latest", {
             id: "gemini-flash-lite-latest",
-            run: (s, u, sig, turns) => callGemini("gemini-flash-lite-latest", geminiKey, s, u, sig, maxTokens, turns),
+            run: (s, u, sig, turns) => callGemini("gemini-flash-lite-latest", geminiKey, s, u, sig, maxTokens + 200, turns, task),
         });
     }
     if (groqKey) {
@@ -943,24 +1124,24 @@ function buildEngineChain(
             id: "groq-gpt-oss-120b",
             run: (s, u, sig, turns) =>
                 callGroq("openai/gpt-oss-120b", groqKey, s, u, sig, {
-                    reasoning_effort: "low",
-                    max_completion_tokens: maxTokens + 550,
+                    reasoning_effort: "medium",
+                    max_completion_tokens: maxTokens + 950,
                 }, turns),
         });
         registry.set("groq-qwen3.8-27b", {
             id: "groq-qwen3.8-27b",
             run: (s, u, sig, turns) =>
                 callGroq("qwen/qwen3.8-27b", groqKey, s, u, sig, {
-                    reasoning_effort: "none",
-                    max_completion_tokens: maxTokens,
+                    reasoning_effort: "default",
+                    max_completion_tokens: maxTokens + 700,
                 }, turns),
         });
         registry.set("groq-gpt-oss-20b", {
             id: "groq-gpt-oss-20b",
             run: (s, u, sig, turns) =>
                 callGroq("openai/gpt-oss-20b", groqKey, s, u, sig, {
-                    reasoning_effort: "low",
-                    max_completion_tokens: maxTokens + 350,
+                    reasoning_effort: "medium",
+                    max_completion_tokens: maxTokens + 750,
                 }, turns),
         });
     }

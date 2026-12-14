@@ -985,17 +985,23 @@ function describeCuppyEngine(engineRaw: string, cached = false): {
         };
     }
     switch (engineRaw) {
-        case "groq-gpt-oss-120b":
-            return {
-                apiProvider: "Groq Cloud API",
-                modelName: "openai/gpt-oss-120b (120B)",
-                roleHint: "Primary: Message, Memory, Ask AI, AutoBuild (1,000/d free)",
-            };
         case "gemini-3.5-flash-lite":
             return {
                 apiProvider: "Google Gemini API",
                 modelName: "gemini-3.5-flash-lite",
-                roleHint: "Primary: Quirks, Award, Quiz, Promise, WhatsApp (~1,000+/d free)",
+                roleHint: "Primary Deep Brain: Message, Memory, Ask AI, AutoBuild (~1,000+/d free)",
+            };
+        case "gemini-3.1-flash-lite":
+            return {
+                apiProvider: "Google Gemini API",
+                modelName: "gemini-3.1-flash-lite",
+                roleHint: "Primary Micro-Cards & Thinking Backup (~1,000+/d free)",
+            };
+        case "groq-gpt-oss-120b":
+            return {
+                apiProvider: "Groq Cloud API",
+                modelName: "openai/gpt-oss-120b (120B)",
+                roleHint: "Cross-Cloud Medium-Reasoning Failover",
             };
         case "groq-qwen3.8-27b":
             return {
@@ -1444,8 +1450,9 @@ export async function getCuppyAdminStats(periodArg: AdminPeriodArg) {
         modelStats: (() => {
             const byId = new Map<string, CuppyModelStatRow>();
             const knownOrder = [
-                "groq-gpt-oss-120b",
                 "gemini-3.5-flash-lite",
+                "gemini-3.1-flash-lite",
+                "groq-gpt-oss-120b",
                 "groq-qwen3.8-27b",
                 "gemini-flash-lite-latest",
                 "groq-gpt-oss-20b",

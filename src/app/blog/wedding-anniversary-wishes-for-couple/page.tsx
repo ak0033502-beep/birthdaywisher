@@ -12,8 +12,8 @@ const ANNIV_FAQ = [
 
 export const metadata: Metadata = {
     alternates: { canonical: "/blog/wedding-anniversary-wishes-for-couple" },
-    title: "100+ Wedding Anniversary Wishes for Couples, Husband & Wife",
-    description: "Romantic, funny & heartfelt wedding anniversary wishes for couples, husband, wife & parents — including 1st, 25th, 50th & Hindi messages.",
+    title: "100+ Wedding Anniversary Wishes for Couple (Copy-Paste 2026)",
+    description: "Copy 100+ romantic, heartfelt & funny wedding anniversary wishes for couples, husband, wife & parents — including 1st, 25th, 50th & Hindi/Hinglish texts.",
     keywords: "wedding anniversary wishes for couple, anniversary wishes for couple, happy anniversary wishes, romantic anniversary messages, wedding anniversary greetings, funny anniversary wishes, anniversary wishes for husband, anniversary wishes for wife, marriage anniversary wishes, 1st anniversary wishes, 25th anniversary wishes, 50th anniversary wishes, shaadi ki saalgirah ki shubhkamnaye",
 };
 
@@ -21,7 +21,7 @@ export default function WeddingAnniversaryWishesPage() {
     return (
         <PartyPage>
             <JsonLd data={[
-                articleLd({ title: String(metadata.title), description: String(metadata.description), path: "/blog/wedding-anniversary-wishes-for-couple", datePublished: "Mar 02, 2026", dateModified: "Nov 18, 2026" }),
+                articleLd({ title: String(metadata.title), description: String(metadata.description), path: "/blog/wedding-anniversary-wishes-for-couple", datePublished: "Mar 02, 2026", dateModified: "Dec 14, 2026" }),
                 breadcrumbLd([{ name: "Home", path: "/" }, { name: "Blog", path: "/blog" }, { name: String(metadata.title), path: "/blog/wedding-anniversary-wishes-for-couple" }]),
                 { "@context": "https://schema.org", "@type": "FAQPage", mainEntity: ANNIV_FAQ.map((f) => ({ "@type": "Question", name: f.q, acceptedAnswer: { "@type": "Answer", text: f.a } })) },
             ]} />

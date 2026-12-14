@@ -505,6 +505,23 @@ export function CuppyFeedbackBar({ contextLabel }: { contextLabel: string }) {
     );
 }
 
+function inferInitialSpice(env: EditorEnv, allowNoFilter: boolean): CuppySpice {
+    if (env.vibe === "hardcore-roast") {
+        return allowNoFilter ? "brutal" : "medium";
+    }
+    if (
+        env.wishType === "anniversary" ||
+        env.vibe === "pure-romance" ||
+        env.vibe === "tear-jerker" ||
+        /\b(mom|dad|parent|partner|boyfriend|girlfriend|husband|wife|crush|couple|fiance)\b/i.test(
+            env.relationship || "",
+        )
+    ) {
+        return "mild";
+    }
+    return "medium";
+}
+
 export function CuppyAiBox({
     task,
     env,
@@ -521,8 +538,15 @@ export function CuppyAiBox({
     const [cozyStyle, setCozyStyle] = useState<"romantic" | "heartfelt" | "hinglish" | "funny">("romantic");
 
     const [hint, setHint] = useState("");
-    const [spice, setSpice] = useState<CuppySpice>("mild");
+    const [spice, setSpice] = useState<CuppySpice>(() => inferInitialSpice(env, status.allowNoFilter !== false));
+    const [manualSpice, setManualSpice] = useState(false);
     const [activeTone, setActiveTone] = useState<CuppyTone>("auto");
+
+    useEffect(() => {
+        if (!manualSpice) {
+            setSpice(inferInitialSpice(env, status.allowNoFilter !== false));
+        }
+    }, [env.vibe, env.relationship, env.wishType, status.allowNoFilter, manualSpice]);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState("");
     const [items, setItems] = useState<CuppyItem[]>([]);
@@ -733,6 +757,7 @@ export function CuppyAiBox({
                             className={`wz2-ai-spice ${effectiveSpice === sp.id ? "is-on" : ""}`}
                             disabled={loading}
                             onClick={() => {
+                                setManualSpice(true);
                                 setSpice(sp.id);
                                 setActiveTone("auto");
                                 // If user typed keywords (or already has suggestions open), immediately generate in this mood!

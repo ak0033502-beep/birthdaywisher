@@ -135,13 +135,20 @@ describe("cuppyAi", () => {
         expect(memForMemory).toContain("Steals hoodies");
     });
 
-    it("routes deep creative tasks to 120B first and fast micro-cards to flash-lite first in auto mode", () => {
-        expect(resolveEngineOrderForTask("message", "auto")[0]).toBe("groq-gpt-oss-120b");
-        expect(resolveEngineOrderForTask("memory", "auto")[0]).toBe("groq-gpt-oss-120b");
-        expect(resolveEngineOrderForTask("chat", "auto")[0]).toBe("groq-gpt-oss-120b");
-        expect(resolveEngineOrderForTask("autobuild", "auto")[0]).toBe("groq-gpt-oss-120b");
+    it("routes all tasks to native-Hinglish gemini-3.5-flash-lite first with gemini-3.1-flash-lite and medium-reasoning Groq failovers", () => {
+        expect(resolveEngineOrderForTask("message", "auto").slice(0, 3)).toEqual([
+            "gemini-3.5-flash-lite",
+            "gemini-3.1-flash-lite",
+            "groq-gpt-oss-120b",
+        ]);
+        expect(resolveEngineOrderForTask("chat", "auto")[0]).toBe("gemini-3.5-flash-lite");
+        expect(resolveEngineOrderForTask("autobuild", "auto")[0]).toBe("gemini-3.5-flash-lite");
 
-        expect(resolveEngineOrderForTask("quirks", "auto")[0]).toBe("gemini-3.5-flash-lite");
+        expect(resolveEngineOrderForTask("quirks", "auto").slice(0, 3)).toEqual([
+            "gemini-3.5-flash-lite",
+            "gemini-3.1-flash-lite",
+            "groq-qwen3.8-27b",
+        ]);
         expect(resolveEngineOrderForTask("award", "auto")[0]).toBe("gemini-3.5-flash-lite");
         expect(resolveEngineOrderForTask("whatsapp", "auto")[0]).toBe("gemini-3.5-flash-lite");
 
