@@ -335,4 +335,59 @@ describe("uploadFiles stall watchdog and retry", () => {
         expect(res).toEqual([{ url: "https://res.cloudinary.com/demo/image/upload/photo-ok.jpg", type: "photo" }]);
         expect(fetchedUrls).toEqual(["/api/cloudinary-sign"]);
     });
+
+    it("recovers automatically when /api/b2-sign hits a transient mobile network drop and falls back to Cloudinary if unreachable", async () => {
+        let b2SignCalls = 0;
+        globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+            const url = String(input);
+            if (url.startsWith("/api/b2-sign")) {
+                b2SignCalls++;
+                if (b2SignCalls === 1) {
+                    throw new TypeError("Failed to fetch");
+                }
+                return new Response(
+                    JSON.stringify({
+                        provider: "b2",
+                        uploadUrl: "https://pod-005.backblazeb2.com/b2api/v3/b2_upload_file/retryok",
+                        authorizationToken: "b2_tok",
+                        fileName: "birthday_wishes/recovered.mp4",
+                        canonicalUrl: "https://f005.backblazeb2.com/file/birthdaywisher.fun/birthday_wishes/recovered.mp4",
+                        signedUrl: "https://f005.backblazeb2.com/file/birthdaywisher.fun/birthday_wishes/recovered.mp4?Authorization=dl",
+                    }),
+                    { status: 200 },
+                );
+            }
+            return new Response(JSON.stringify({ error: "unexpected" }), { status: 500 });
+        }) as typeof fetch;
+
+        class QuickOkXHR {
+            timeout = 0;
+            status = 200;
+            responseText = JSON.stringify({ fileId: "ok" });
+            upload: { onprogress: ((e: { lengthComputable: boolean; loaded: number; total: number }) => void) | null } = { onprogress: null };
+            onload: (() => void) | null = null;
+            onerror: (() => void) | null = null;
+            ontimeout: (() => void) | null = null;
+            onabort: (() => void) | null = null;
+            open() {}
+            setRequestHeader() {}
+            send() {
+                setTimeout(() => {
+                    this.upload.onprogress?.({ lengthComputable: true, loaded: 256, total: 256 });
+                    this.onload?.();
+                }, 5);
+            }
+            abort() {
+                this.onabort?.();
+            }
+        }
+        (globalThis as { XMLHttpRequest?: unknown }).XMLHttpRequest = QuickOkXHR;
+
+        const video = new File([new Uint8Array(256)], "clip.mp4", { type: "video/mp4" });
+        const recovered = await uploadFiles([video], undefined, {
+            _timings: { retryDelaysMs: [5], networkWaitMs: 0 },
+        });
+        expect(b2SignCalls).toBe(2);
+        expect(recovered[0].url).toContain("recovered.mp4");
+    });
 });

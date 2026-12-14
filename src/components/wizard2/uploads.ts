@@ -175,33 +175,55 @@ function extAndMimeOf(file: File | Blob): { ext: string; mime: string } {
     return { ext: "bin", mime };
 }
 
-async function getB2Ticket(file: File | Blob, signal?: AbortSignal): Promise<B2Ticket | null> {
+async function getB2Ticket(
+    file: File | Blob,
+    networkWaitMs = UPLOAD_TIMINGS.networkWaitMs,
+    signal?: AbortSignal,
+): Promise<B2Ticket | null> {
     const { ext, mime } = extAndMimeOf(file);
     const qs = new URLSearchParams({ ext, type: mime });
-    const res = await fetch(`/api/b2-sign?${qs.toString()}`, { cache: "no-store", signal });
-    if (!res.ok) {
-        if (res.status === 429) {
-            let msg = "Too many uploads right now. Please wait a minute and try again.";
-            try {
-                const b = await res.json();
-                if (b?.error) msg = String(b.error);
-            } catch { /* ignore */ }
-            throw new Error(msg);
+    const delays = [0, 900];
+    for (let attempt = 0; attempt < delays.length; attempt++) {
+        if (signal?.aborted) throw new Error("Upload cancelled");
+        if (delays[attempt] > 0) {
+            await waitForReadyNetwork(networkWaitMs, signal);
+            await abortableSleep(delays[attempt], signal);
         }
-        return null;
+        try {
+            const res = await fetch(`/api/b2-sign?${qs.toString()}`, { cache: "no-store", signal });
+            if (!res.ok) {
+                if (res.status === 429) {
+                    let msg = "Too many uploads right now. Please wait a minute and try again.";
+                    try {
+                        const b = await res.json();
+                        if (b?.error) msg = String(b.error);
+                    } catch { /* ignore */ }
+                    throw new Error(msg);
+                }
+                if (res.status >= 500 && attempt < delays.length - 1) continue;
+                return null;
+            }
+            const data = (await res.json().catch(() => null)) as Partial<B2Ticket> | null;
+            if (
+                !data ||
+                data.provider !== "b2" ||
+                typeof data.uploadUrl !== "string" ||
+                typeof data.authorizationToken !== "string" ||
+                typeof data.fileName !== "string" ||
+                typeof data.signedUrl !== "string"
+            ) {
+                return null;
+            }
+            return data as B2Ticket;
+        } catch (e) {
+            if (signal?.aborted || (e as Error)?.name === "AbortError") throw new Error("Upload cancelled");
+            if (/too many uploads/i.test((e as Error)?.message || "")) throw e;
+            if (attempt < delays.length - 1) continue;
+            // Transient network failure reaching /api/b2-sign -> return null so caller seamlessly fails over to Cloudinary
+            return null;
+        }
     }
-    const data = (await res.json().catch(() => null)) as Partial<B2Ticket> | null;
-    if (
-        !data ||
-        data.provider !== "b2" ||
-        typeof data.uploadUrl !== "string" ||
-        typeof data.authorizationToken !== "string" ||
-        typeof data.fileName !== "string" ||
-        typeof data.signedUrl !== "string"
-    ) {
-        return null;
-    }
-    return data as B2Ticket;
+    return null;
 }
 
 function sendSingleB2WithRetry(
@@ -219,7 +241,7 @@ function sendSingleB2WithRetry(
                 await waitForReadyNetwork(timings.networkWaitMs, signal);
                 await abortableSleep(timings.retryDelaysMs[attempt - 1], signal);
             }
-            const ticket = await getB2Ticket(file, signal);
+            const ticket = await getB2Ticket(file, timings.networkWaitMs, signal);
             if (!ticket) return null; // Not configured or slot unavailable -> let caller fail over to Cloudinary
 
             try {
@@ -616,7 +638,12 @@ function sendSingleWithRetry(
                 });
                 return url;
             } catch (e) {
-                const retryable = Boolean((e as { retryable?: boolean })?.retryable);
+                if (signal?.aborted || (e as Error)?.message === "Upload cancelled") {
+                    throw new Error("Upload cancelled");
+                }
+                const errMsg = (e as Error)?.message || "";
+                const isNetDrop = /failed to fetch|network|load failed|timed out|stalled/i.test(errMsg);
+                const retryable = Boolean((e as { retryable?: boolean })?.retryable) || isNetDrop;
                 if (!retryable || attempt === maxAttempts - 1) throw e;
                 onBytes(0);
             }
@@ -690,9 +717,8 @@ async function uploadFilesRaw(
                 if (opts.signal?.aborted || (e as Error)?.message === "Upload cancelled" || e instanceof UploadValidationError) {
                     throw e;
                 }
-                // Automatic Dual-Cloud Failover: B2 failed -> reset item progress and save via Cloudinary!
+                // Automatic Dual-Cloud Failover: B2 XHR failed for this item -> reset item progress and save via Cloudinary!
                 reportLoaded(0);
-                b2DisabledForBatch = true;
             }
         }
 

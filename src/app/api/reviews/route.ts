@@ -75,8 +75,10 @@ export async function POST(req: Request) {
         `;
 
         try {
-            revalidatePath("/");
-            revalidatePath("/llms.txt");
+            if (source !== "cuppy") {
+                revalidatePath("/");
+                revalidatePath("/llms.txt");
+            }
             revalidatePath("/admin");
         } catch {
             /* ignore outside request revalidation edge cases */

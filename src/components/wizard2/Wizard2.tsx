@@ -196,10 +196,47 @@ export function Wizard2() {
     /* ---------- save to server ---------- */
     const create = async () => {
         setBusy(true); setSaveError("");
-        const activeSlug = d.customSlug;
+        const trimmedSlug = d.customSlug.replace(/^-+|-+$/g, "");
+        const activeSlug =
+            trimmedSlug.length > 0 && trimmedSlug.length < 3
+                ? `${trimmedSlug}-${d.wishType === "anniversary" ? "love" : "bday"}`
+                : trimmedSlug;
+        if (activeSlug !== d.customSlug) {
+            patch({ customSlug: activeSlug });
+        }
         try {
-            const body = { ...wish, ...(activeSlug ? { customSlug: activeSlug } : {}) };
-            const res = await fetch("/api/wish", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+            const bodyStr = JSON.stringify({ ...wish, ...(activeSlug ? { customSlug: activeSlug } : {}) });
+            const retryDelays = [0, 1200, 2600];
+            let res: Response | null = null;
+            let lastNetErr: unknown = null;
+            for (let attempt = 0; attempt < retryDelays.length; attempt++) {
+                if (retryDelays[attempt] > 0) {
+                    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+                        await new Promise<void>((resolve) => {
+                            const done = () => { clearTimeout(tm); window.removeEventListener("online", done); resolve(); };
+                            const tm = setTimeout(done, 4000);
+                            window.addEventListener("online", done, { once: true });
+                        });
+                    }
+                    await new Promise((r) => setTimeout(r, retryDelays[attempt]));
+                }
+                try {
+                    res = await fetch("/api/wish", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: bodyStr,
+                    });
+                    if (res.status >= 500 && attempt < retryDelays.length - 1) continue;
+                    break;
+                } catch (netErr) {
+                    lastNetErr = netErr;
+                }
+            }
+            if (!res) {
+                throw lastNetErr instanceof Error
+                    ? new Error("Network connection dropped — please check your internet and tap Create once more.")
+                    : new Error("Could not connect. Please try again.");
+            }
             const data = await res.json();
             if (!res.ok || !data.id) {
                 if (res.status === 409 && activeSlug) {
@@ -937,13 +974,13 @@ function LinkStep({ d, patch, Name, chap, env }: { d: Draft; patch: (p: Partial<
             </div>
             <p className="wz2-sub" style={{ marginTop: 8 }} aria-live="polite">
                 {msg}
-                {status === "taken" && slug && (
+                {(status === "taken" || status === "invalid") && slug && slug.replace(/^-+|-+$/g, "").length > 0 && (
                     <button
                         type="button"
-                        onClick={() => patch({ customSlug: `${slug.slice(0, 32)}-bday` })}
+                        onClick={() => patch({ customSlug: `${slug.replace(/^-+|-+$/g, "").slice(0, 32)}-${d.wishType === "anniversary" ? "love" : "bday"}` })}
                         style={{ marginLeft: 8, background: "transparent", border: 0, color: "var(--p-pink)", fontWeight: 800, cursor: "pointer", textDecoration: "underline" }}
                     >
-                        Use /w/{slug.slice(0, 32)}-bday instead →
+                        Use /w/{slug.replace(/^-+|-+$/g, "").slice(0, 32)}-{d.wishType === "anniversary" ? "love" : "bday"} instead →
                     </button>
                 )}
             </p>
