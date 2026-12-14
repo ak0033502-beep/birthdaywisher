@@ -26,9 +26,7 @@ import { prefetchStyleBgm, startBgm, type BgmController } from "@/lib/celebratio
  * - Story edge-tap + swipe + keyboard + visible bottom nav buttons
  */
 function fastCloudinaryUrl(url: string): string {
-    if (!url || !url.includes("res.cloudinary.com/") || !url.includes("/image/upload/")) return url;
-    if (url.includes("/image/upload/f_") || url.includes("/image/upload/q_") || url.includes("/image/upload/w_")) return url;
-    return url.replace("/image/upload/", "/image/upload/f_auto,q_auto,w_1280/");
+    return url;
 }
 
 export function BlockViewer({
@@ -79,27 +77,33 @@ export function BlockViewer({
         });
     }, []);
 
+    const preloadPhotoUrls = useMemo(() => {
+        const urls: string[] = [];
+        for (const b of wish.blocks) {
+            if (b.type === "photos") {
+                for (const m of b.config.items || []) {
+                    if (m.type === "photo" && m.url) urls.push(fastCloudinaryUrl(m.url));
+                }
+            } else if (b.type === "puzzle" && b.config.imageUrl) {
+                urls.push(fastCloudinaryUrl(b.config.imageUrl));
+            }
+        }
+        return Array.from(new Set(urls));
+    }, [wish.blocks]);
+    const preloadKey = preloadPhotoUrls.join("|");
+
     // Defer background audio & photo preloading until AFTER the cover screen paints LCP
     useEffect(() => {
+        if (previewOnly) return;
         let cancelled = false;
         const runPreload = () => {
             if (cancelled) return;
             void prefetchStyleBgm(styleId, wish.look.soundtrack);
             prefetchUi(["page", "msg", "swoosh", "ping"]);
-            for (const b of wish.blocks) {
-                if (b.type === "photos") {
-                    for (const m of b.config.items || []) {
-                        if (m.type === "photo" && m.url) {
-                            const img = new Image();
-                            img.decoding = "async";
-                            img.src = fastCloudinaryUrl(m.url);
-                        }
-                    }
-                } else if (b.type === "puzzle" && b.config.imageUrl) {
-                    const img = new Image();
-                    img.decoding = "async";
-                    img.src = fastCloudinaryUrl(b.config.imageUrl);
-                }
+            for (const url of preloadPhotoUrls) {
+                const img = new Image();
+                img.decoding = "async";
+                img.src = url;
             }
         };
         const timer = setTimeout(() => {
@@ -111,7 +115,8 @@ export function BlockViewer({
             cancelled = true;
             clearTimeout(timer);
         };
-    }, [styleId, wish.blocks, wish.look.soundtrack]);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [styleId, wish.look.soundtrack, preloadKey, previewOnly]);
 
     // Cleanup BGM on unmount
     useEffect(() => () => { bgmRef.current?.stop(); bgmRef.current = null; }, []);

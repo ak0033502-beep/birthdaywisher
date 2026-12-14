@@ -1,13 +1,13 @@
 import { NextResponse } from "next/server";
-import { createB2UploadTicket, isB2Configured } from "@/lib/b2Storage";
+import { checkB2DownloadHealth, createB2UploadTicket, isB2Configured } from "@/lib/b2Storage";
 import { checkPersistentRateLimit, getTrustedIp, isSameOriginRequest } from "@/lib/security";
 
 export const dynamic = "force-dynamic";
 
 /**
- * Mints a single-file Backblaze B2 direct-upload slot + 7-day signed playback URL.
- * If B2 env vars are absent or B2 encounters a transient outage, returns 503 so
- * `uploads.ts` automatically & transparently fails over to Cloudinary in <150ms.
+ * Mints a single-file Backblaze B2 direct-upload slot + 7-day signed & cached playback URL.
+ * If B2 env vars are absent, B2 hits its 1 GB/day free download cap, or B2 encounters an outage,
+ * returns 503 so `uploads.ts` automatically & transparently routes the upload to Cloudinary.
  */
 export async function GET(req: Request) {
     if (!isSameOriginRequest(req)) {
@@ -15,6 +15,14 @@ export async function GET(req: Request) {
     }
     if (!isB2Configured()) {
         return NextResponse.json({ error: "B2 not configured", fallback: "cloudinary" }, { status: 503 });
+    }
+
+    const healthy = await checkB2DownloadHealth();
+    if (!healthy) {
+        return NextResponse.json(
+            { error: "B2 daily download cap active — auto-switching to Cloudinary", fallback: "cloudinary" },
+            { status: 503 },
+        );
     }
 
     const ip = getTrustedIp(req);

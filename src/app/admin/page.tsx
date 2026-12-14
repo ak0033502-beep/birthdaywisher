@@ -1612,8 +1612,8 @@ async function StorageTab({ period }: { period: AdminPeriod }) {
 
             {/* 2. Three Visual Quota Health Gauges */}
             <Card
-                title="🛡️ Dual-Cloud Media + Database Free-Tier Quota Gauges"
-                sub="Live Routing: New Photos, Videos & Voice Notes upload directly to Backblaze B2 (0 video transformation credits) and automatically fail over to Cloudinary if B2 is ever unavailable."
+                title="🛡️ Smart Split Dual-Cloud Media + Database Quota Gauges"
+                sub="Smart Split Active: Videos & Voice Notes → Backblaze B2 (7-day browser cached, 0 transform credits) · Photos → Cloudinary (0-transform pre-compressed JPEG) · Mutual instant failover + live 1 GB B2 cap auto-switch."
                 wide
             >
                 <div className="adm-gauge-grid">
@@ -1665,7 +1665,14 @@ async function StorageTab({ period }: { period: AdminPeriod }) {
                     {b2.configured ? (
                         <>
                             <ul className="adm-facts" style={{ marginBottom: 14 }}>
-                                <li><span>Status & Security</span><b>✅ Active Primary · Private + 7d Signed</b></li>
+                                <li>
+                                    <span>Routing &amp; Stream Health</span>
+                                    <b>
+                                        {b2.downloadHealthy
+                                            ? "✅ Healthy (Videos/Voice Primary · 7d Cache)"
+                                            : "🛡️ 1 GB Cap Reached → Auto-Routed to Cloudinary (Resets 5:30 AM IST)"}
+                                    </b>
+                                </li>
                                 <li><span>Storage Used</span><b>{b2.storageMb.toFixed(1)} MB / {fmt(b2.freeLimitMb)} MB ({b2.usedPct.toFixed(1)}%)</b></li>
                                 <li><span>Free Space Remaining</span><b>{fmt(b2.freeRemainingMb)} MB</b></li>
                                 <li><span>Uploaded Today (IST)</span><b>{fmt(b2.todayFiles)} files ({b2.todayMb.toFixed(1)} MB)</b></li>

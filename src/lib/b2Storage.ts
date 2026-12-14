@@ -17,6 +17,7 @@ import crypto from "crypto";
 
 const B2_AUTH_URL = "https://api.backblazeb2.com/b2api/v3/b2_authorize_account";
 const B2_FOLDER = "birthday_wishes";
+const B2_CACHE_CONTROL = "public, max-age=604800, immutable";
 const AUTH_CACHE_MS = 20 * 3600 * 1000;      // B2 auth tokens last 24h; refresh at 20h
 const DL_TOKEN_TTL_SEC = 7 * 24 * 3600;      // 7 days (B2 maximum)
 const DL_TOKEN_CACHE_MS = 24 * 3600 * 1000;  // Rotate cached token every 24h so >=6 days remain
@@ -61,6 +62,7 @@ export interface B2RecentFileRow {
 }
 
 export interface B2DetailedTelemetry extends B2UsageSummary {
+    downloadHealthy: boolean;
     freeRemainingMb: number;
     dailyBandwidthFreeMb: number;
     todayFiles: number;
@@ -89,6 +91,7 @@ const gB2 = globalThis as unknown as {
     __bwB2DlInflight?: Promise<string> | null;
     __bwB2Usage?: { val: B2UsageSummary; at: number } | null;
     __bwB2FilesCache?: { files: RawB2ListedFile[]; at: number } | null;
+    __bwB2DlHealth?: { healthy: boolean; utcDay: string; expiresAt: number } | null;
 };
 
 function getB2Env(): B2Env | null {
@@ -197,6 +200,7 @@ export async function getB2DownloadToken(forceRefresh = false): Promise<string> 
             bucketId: auth.bucketId,
             fileNamePrefix: `${B2_FOLDER}/`,
             validDurationInSeconds: DL_TOKEN_TTL_SEC,
+            b2CacheControl: B2_CACHE_CONTROL,
         });
         if (!data.authorizationToken) {
             throw new Error("B2 download authorization returned empty token");
@@ -256,7 +260,7 @@ export async function createB2UploadTicket(opts: {
     const rand = crypto.randomBytes(12).toString("hex");
     const fileName = `${B2_FOLDER}/${Date.now().toString(36)}-${rand}.${safeExt}`;
     const canonicalUrl = `${auth.downloadUrl}/file/${auth.bucketName}/${fileName}`;
-    const signedUrl = `${canonicalUrl}?Authorization=${encodeURIComponent(dlToken)}`;
+    const signedUrl = `${canonicalUrl}?Authorization=${encodeURIComponent(dlToken)}&b2CacheControl=${encodeURIComponent(B2_CACHE_CONTROL)}`;
 
     // Invalidate short-lived admin listing cache so fresh uploads appear in /admin?tab=storage right away
     gB2.__bwB2Usage = null;
@@ -349,10 +353,11 @@ export async function hydrateWishB2Urls<T>(wishData: T): Promise<T> {
     try {
         const dlToken = await getB2DownloadToken(false);
         const encoded = encodeURIComponent(dlToken);
+        const cacheEnc = encodeURIComponent(B2_CACHE_CONTROL);
         return mapStringsDeep(wishData, (s) => {
             if (!s.includes(".backblazeb2.com/file/") || !isAllowedB2MediaUrl(s)) return s;
             const clean = stripB2AuthFromUrl(s);
-            return `${clean}?Authorization=${encoded}`;
+            return `${clean}?Authorization=${encoded}&b2CacheControl=${cacheEnc}`;
         });
     } catch (e) {
         console.error("[b2] Failed hydrating B2 download token:", e);
@@ -515,11 +520,59 @@ function classifyB2FileKind(fileName: string, contentType: string): "photo" | "v
     return "other";
 }
 
+/**
+ * 1-Byte Live Download Bandwidth Cap Guard:
+ * Probes 1 byte from Backblaze B2 every 2 minutes (automatically resetting at 00:00 UTC / 5:30 AM IST).
+ * If B2's 1 GB daily free download cap reaches 100% (HTTP 403 / 509 `bandwidth_cap_exceeded`),
+ * returns `false` so `/api/b2-sign` immediately fails over all new uploads to Cloudinary!
+ */
+export async function checkB2DownloadHealth(): Promise<boolean> {
+    if (!isB2Configured()) return false;
+    const now = Date.now();
+    const utcDay = new Date(now).toISOString().slice(0, 10);
+    const cached = gB2.__bwB2DlHealth;
+    if (cached && cached.utcDay === utcDay && cached.expiresAt > now) {
+        return cached.healthy;
+    }
+
+    try {
+        const auth = await authorizeB2(false);
+        const files = await listCachedB2Files(120_000);
+        if (files.length === 0) {
+            gB2.__bwB2DlHealth = { healthy: true, utcDay, expiresAt: now + 2 * 60_000 };
+            return true;
+        }
+        const smallest = files.reduce((min, f) => (f.contentLength > 0 && f.contentLength < min.contentLength ? f : min), files[0]);
+        const dlToken = await getB2DownloadToken(false);
+        const probeUrl = `${auth.downloadUrl}/file/${auth.bucketName}/${smallest.fileName}?Authorization=${encodeURIComponent(dlToken)}&b2CacheControl=${encodeURIComponent(B2_CACHE_CONTROL)}`;
+        const res = await fetch(probeUrl, {
+            headers: { Range: "bytes=0-0" },
+            cache: "no-store",
+            signal: AbortSignal.timeout(3_500),
+        });
+        if (res.status === 403 || res.status === 509) {
+            const bodyTxt = await res.text().catch(() => "");
+            if (/cap_exceeded|bandwidth|transaction/i.test(bodyTxt) || res.status === 509) {
+                gB2.__bwB2DlHealth = { healthy: false, utcDay, expiresAt: now + 8 * 60_000 };
+                return false;
+            }
+        }
+        const ok = res.status === 200 || res.status === 206 || res.status === 404;
+        gB2.__bwB2DlHealth = { healthy: ok, utcDay, expiresAt: now + (ok ? 2 * 60_000 : 5 * 60_000) };
+        return ok;
+    } catch {
+        // Network timeout on probe -> mark unhealthy briefly so uploads fail over safely to Cloudinary
+        gB2.__bwB2DlHealth = { healthy: false, utcDay, expiresAt: now + 3 * 60_000 };
+        return false;
+    }
+}
+
 /** Full file-type, recent-uploads, and quota telemetry for Admin → Storage (/admin?tab=storage). */
 export async function getB2DetailedTelemetry(allActiveWishJson = ""): Promise<B2DetailedTelemetry> {
     const bucketName = getConfiguredB2BucketName();
     const empty: B2DetailedTelemetry = {
         configured: isB2Configured(),
+        downloadHealthy: false,
         bucketName,
         filesCount: 0,
         storageMb: 0,
@@ -541,7 +594,10 @@ export async function getB2DetailedTelemetry(allActiveWishJson = ""): Promise<B2
     if (!empty.configured) return empty;
 
     try {
-        const files = await listCachedB2Files(90_000);
+        const [files, downloadHealthy] = await Promise.all([
+            listCachedB2Files(90_000),
+            checkB2DownloadHealth(),
+        ]);
         const nowMs = Date.now();
         const istOffsetMs = 330 * 60 * 1000;
         const todayIstYmd = new Date(nowMs + istOffsetMs).toISOString().slice(0, 10);
@@ -609,6 +665,7 @@ export async function getB2DetailedTelemetry(allActiveWishJson = ""): Promise<B2
 
         return {
             configured: true,
+            downloadHealthy,
             bucketName,
             filesCount: files.length,
             storageMb,

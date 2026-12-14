@@ -51,9 +51,9 @@ const pick = (a: string[]) => a[Math.floor(Math.random() * a.length)];
 const norm = (s: string) => s.toLowerCase().trim();
 
 function fastCloudinaryUrl(url: string): string {
-    if (!url || !url.includes("res.cloudinary.com/") || !url.includes("/image/upload/")) return url;
-    if (url.includes("/image/upload/f_") || url.includes("/image/upload/q_") || url.includes("/image/upload/w_")) return url;
-    return url.replace("/image/upload/", "/image/upload/f_auto,q_auto,w_1280/");
+    // Wizard 2.0 already compresses photos client-side to crisp <=1920px JPEG before upload,
+    // so serving the direct CDN URL avoids burning 3 Cloudinary transformation units per photo.
+    return url;
 }
 
 /* ---------- Content slides ---------- */
@@ -153,7 +153,7 @@ function Photos({ config, ctx }: SlideProps<"photos">) {
                     <span className="bv-photo-tape" aria-hidden="true" />
                     <div className={`bv-photo ${item.type === "photo" ? "is-kenburns" : ""}`} key={item.url} style={{ transform: `rotate(${idx % 2 === 0 ? -2 : 2}deg)` }}>
                         {item.type === "video"
-                            ? <video ref={videoRef} src={item.url} autoPlay loop muted playsInline controls />
+                            ? <video ref={videoRef} src={item.url} preload={isActive ? "auto" : "metadata"} autoPlay loop muted playsInline controls />
                             // eslint-disable-next-line @next/next/no-img-element
                             : <img src={fastCloudinaryUrl(item.url)} alt={ctx.i.memoryVault} decoding="async" />}
                         {items.length > 1 && <span className="bv-photo-count">{idx + 1} / {items.length}</span>}

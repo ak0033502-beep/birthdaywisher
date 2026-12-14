@@ -297,6 +297,7 @@ function sendSingleB2WithRetry(
                     xhr.setRequestHeader?.("X-Bz-File-Name", encodeURIComponent(ticket.fileName));
                     xhr.setRequestHeader?.("Content-Type", mime);
                     xhr.setRequestHeader?.("X-Bz-Content-Sha1", "do_not_verify");
+                    xhr.setRequestHeader?.("X-Bz-Info-b2-cache-control", "public, max-age=604800, immutable");
                     armStall(timings.stallTimeoutMs);
                     xhr.send(file);
                 });
@@ -657,11 +658,17 @@ async function uploadFilesRaw(
     const total = Math.max(1, prepared.reduce((n, p) => n + p.send.size, 0));
     let done = 0;
     const out: UploadedFile[] = [];
-    const preferB2First = opts.preferProvider !== "cloudinary";
     let b2DisabledForBatch = false;
 
     for (let i = 0; i < prepared.length; i++) {
         const item = prepared[i];
+        const mediaKind = kindOf(item.raw);
+        // Smart Split Default:
+        //  - Videos & Voice Notes -> Backblaze B2 primary (0 video/audio transformation credits!), Cloudinary failover
+        //  - Photos & Files -> Cloudinary primary (0-transform pre-compressed JPEG, offloads B2's 1 GB/day cap!), B2 failover
+        const preferB2First = opts.preferProvider
+            ? opts.preferProvider === "b2"
+            : mediaKind === "video" || mediaKind === "audio";
         const reportLoaded = (loaded: number) => {
             onProgress?.({
                 percent: Math.min(99, Math.round(((done + loaded) / total) * 100)),

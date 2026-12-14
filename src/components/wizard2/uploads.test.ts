@@ -292,4 +292,47 @@ describe("uploadFiles stall watchdog and retry", () => {
             },
         ]);
     });
+
+    it("smart-splits photos to Cloudinary primary (saving B2 daily bandwidth) with automatic B2 backup failover", async () => {
+        const fetchedUrls: string[] = [];
+        globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+            const url = String(input);
+            fetchedUrls.push(url);
+            if (url.startsWith("/api/cloudinary-sign")) {
+                return new Response(
+                    JSON.stringify({ signature: "cs", timestamp: "1", cloudName: "demo", apiKey: "k", folder: "birthday_wishes" }),
+                    { status: 200 },
+                );
+            }
+            return new Response(JSON.stringify({ error: "should not hit b2 for healthy photo" }), { status: 500 });
+        }) as typeof fetch;
+
+        class CloudPhotoXHR {
+            timeout = 0;
+            status = 200;
+            responseText = JSON.stringify({ secure_url: "https://res.cloudinary.com/demo/image/upload/photo-ok.jpg" });
+            upload: { onprogress: ((e: { lengthComputable: boolean; loaded: number; total: number }) => void) | null } = { onprogress: null };
+            onload: (() => void) | null = null;
+            onerror: (() => void) | null = null;
+            ontimeout: (() => void) | null = null;
+            onabort: (() => void) | null = null;
+            open() {}
+            setRequestHeader() {}
+            send() {
+                setTimeout(() => {
+                    this.upload.onprogress?.({ lengthComputable: true, loaded: 300, total: 300 });
+                    this.onload?.();
+                }, 5);
+            }
+            abort() {
+                this.onabort?.();
+            }
+        }
+        (globalThis as { XMLHttpRequest?: unknown }).XMLHttpRequest = CloudPhotoXHR;
+
+        const photo = new File([new Uint8Array(300)], "smile.jpg", { type: "image/jpeg" });
+        const res = await uploadFiles([photo]);
+        expect(res).toEqual([{ url: "https://res.cloudinary.com/demo/image/upload/photo-ok.jpg", type: "photo" }]);
+        expect(fetchedUrls).toEqual(["/api/cloudinary-sign"]);
+    });
 });
