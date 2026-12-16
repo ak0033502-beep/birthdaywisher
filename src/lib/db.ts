@@ -25,6 +25,7 @@ import {
 const RESERVED_SLUGS = new Set([
     "admin", "login", "logout", "api", "support", "help", "official", "verify", "security",
     "billing", "payment", "privacy", "terms", "dmca", "disclaimer", "contact", "about",
+    "partner", "advertise", "sponsors",
     "create", "anniversary", "blog", "games", "giveaway", "dashboard", "wish", "w", "dev", "null", "undefined",
 ]);
 

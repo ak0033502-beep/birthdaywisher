@@ -11,10 +11,11 @@ export interface SendEmailResult {
 }
 
 export async function sendResendEmail(params: {
-    to: string;
+    to: string | string[];
     subject: string;
     html: string;
     text: string;
+    replyTo?: string;
     unsubUrl?: string;
 }): Promise<SendEmailResult> {
     const apiKey = (process.env.RESEND_API_KEY || "").trim();
@@ -22,6 +23,10 @@ export async function sendResendEmail(params: {
         return { ok: false, status: 0, error: "RESEND_API_KEY is not configured in environment variables." };
     }
     const from = (process.env.RESEND_FROM_EMAIL || process.env.GIVEAWAY_FROM_EMAIL || DEFAULT_FROM).trim();
+    const recipients = (Array.isArray(params.to) ? params.to : [params.to]).map((e) => e.trim()).filter(Boolean);
+    if (recipients.length === 0) {
+        return { ok: false, status: 0, error: "No recipient email specified." };
+    }
 
     try {
         const res = await fetch("https://api.resend.com/emails", {
@@ -32,8 +37,8 @@ export async function sendResendEmail(params: {
             },
             body: JSON.stringify({
                 from,
-                to: [params.to],
-                reply_to: REPLY_TO,
+                to: recipients,
+                reply_to: (params.replyTo || "").trim() || REPLY_TO,
                 subject: params.subject,
                 html: params.html,
                 text: params.text,

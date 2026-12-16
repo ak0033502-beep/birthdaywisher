@@ -24,12 +24,44 @@ const nextConfig: NextConfig = {
   reactStrictMode: true,
   // SEO: one canonical host. Permanent (308) redirect from the bare domain to www.
   // (Also set this as a permanent redirect in Vercel → Project → Domains.)
+  async headers() {
+    return [
+      {
+        source: "/partner/:path*",
+        headers: [
+          {
+            key: "X-Robots-Tag",
+            value: "noindex, nofollow, noarchive, nosnippet, noimageindex",
+          },
+        ],
+      },
+      {
+        source: "/partner",
+        headers: [
+          {
+            key: "X-Robots-Tag",
+            value: "noindex, nofollow, noarchive, nosnippet, noimageindex",
+          },
+        ],
+      },
+    ];
+  },
   async redirects() {
     return [
       {
         source: "/:path*",
         has: [{ type: "host", value: "birthdaywisher.fun" }],
         destination: "https://www.birthdaywisher.fun/:path*",
+        permanent: true,
+      },
+      {
+        source: "/advertise",
+        destination: "/partner",
+        permanent: true,
+      },
+      {
+        source: "/sponsors",
+        destination: "/partner",
         permanent: true,
       },
     ];

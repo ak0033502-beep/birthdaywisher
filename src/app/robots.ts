@@ -2,7 +2,7 @@ import { MetadataRoute } from 'next'
 import { SITE_URL } from '@/lib/site'
 import { INDEXNOW_KEY } from '@/lib/indexNow'
 
-const PRIVATE_PATHS = ['/api/', '/admin', '/wish/', '/w/', '/dashboard/']
+const PRIVATE_PATHS = ['/api/', '/admin', '/wish/', '/w/', '/dashboard/', '/partner', '/advertise', '/sponsors']
 const PUBLIC_ALLOW = [
     '/',
     '/llms.txt',

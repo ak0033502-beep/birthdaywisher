@@ -13,7 +13,7 @@ const CLASSIC_PREFIXES = ["/wish/", "/w/", "/create/classic", "/dev/"];
 const isClassic = (p: string) => CLASSIC_PREFIXES.some((x) => p.startsWith(x));
 // Full-screen experiences with their own top bar
 const NO_NAVBAR_ROUTES = new Set(["/create"]);
-const NO_NAVBAR_PREFIXES = ["/admin", "/wish/", "/w/", "/dev/finale"];
+const NO_NAVBAR_PREFIXES = ["/admin", "/wish/", "/w/", "/dev/finale", "/partner"];
 
 export function Navbar() {
     const pathname = usePathname();
