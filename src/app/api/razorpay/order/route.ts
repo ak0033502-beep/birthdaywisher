@@ -116,9 +116,9 @@ export async function POST(req: Request) {
         const config = getVaultRegionConfig(region);
         const policy = await getVaultCheckoutPolicy();
 
-        if (!shouldUseRazorpayForRegion(region, policy.internationalPaidEnabled)) {
+        if (!shouldUseRazorpayForRegion(region, policy)) {
             return NextResponse.json(
-                { error: "International wishes currently qualify for a free early-supporter claim! Please refresh and tap again." },
+                { error: "This region currently qualifies for a free early-supporter claim! Please refresh and tap again." },
                 { status: 409, headers: NO_STORE_HEADERS },
             );
         }

@@ -18,6 +18,7 @@ import {
     getTodayIstYmd,
     getTraffic,
     getVaultAdminStats,
+    getVaultCommandCenterStats,
     getViralStats,
     getWishOps,
     getWizard,
@@ -42,7 +43,13 @@ import {
 import { HeatmapExplorer, InteractiveLineChart, SessionStoryExplorer } from "@/components/admin/BehaviorClient";
 import { AdminPeriodBar, CleanupButton, DeleteWishForm, HealthCheck, IndexNowButton, LogoutButton, RevokeAllButton } from "@/components/admin/AdminClient";
 import { CuppyEngineMonitor, CuppyPlayground, CuppySwitchboard } from "@/components/admin/CuppyAdminClient";
-import { toggleInternationalVaultAction, toggleReviewAction } from "./actions";
+import {
+    reconcilePendingVaultOrdersAction,
+    toggleIndiaVaultAction,
+    toggleInternationalVaultAction,
+    toggleReviewAction,
+    toggleVaultOrderModeAction,
+} from "./actions";
 import { BLOCKS } from "@/blocks/registry";
 
 export const dynamic = "force-dynamic";
@@ -50,6 +57,7 @@ export const maxDuration = 60;
 
 const TABS = [
     { id: "overview", t: "📊 Overview" },
+    { id: "vault", t: "💰 Memory Vault" },
     { id: "behavior", t: "🧭 Behavior & Live" },
     { id: "ai", t: "🧁 Cuppy AI" },
     { id: "storage", t: "💾 Storage" },
@@ -143,6 +151,7 @@ export default async function AdminPage({
             <div className="adm-body">
                 <Suspense key={`${tab}-${period.queryString}`} fallback={<AdminSkeleton />}>
                     {tab === "overview" && <OverviewTab period={period} />}
+                    {tab === "vault" && <VaultTab period={period} />}
                     {tab === "behavior" && <BehaviorTab period={period} />}
                     {tab === "ai" && <CuppyAiTab period={period} />}
                     {tab === "storage" && <StorageTab period={period} />}
@@ -328,15 +337,15 @@ async function OverviewTab({ period }: { period: AdminPeriod }) {
                         tone="quota"
                     />
                     <GaugeMeter
-                        title="Memory Vault & Razorpay"
+                        title="Memory Vault Profit"
                         valueLabel={
                             vault.livePaidTotal > 0
-                                ? `${fmt(vault.livePaidTotal)} paid`
+                                ? `₹${vault.liveNetProfitInr.toFixed(2)}`
                                 : `${vault.claimed} early + ${vault.testPaidTotal} test`
                         }
                         subLabel={
                             vault.razorpayMode === "live"
-                                ? `🟢 LIVE Razorpay · ₹${vault.liveInrRevenue.toFixed(0)} · $${vault.liveUsdRevenue.toFixed(2)} · £${vault.liveGbpRevenue.toFixed(2)}`
+                                ? `🟢 Bank Net Profit (Gross ₹${vault.liveInrRevenue.toFixed(0)} − ₹${vault.liveFeeInr.toFixed(2)} fee)`
                                 : vault.razorpayMode === "test"
                                     ? `🧪 TEST Razorpay Active · ${fmt(vault.cardViews)} card views`
                                     : `⏸️ Free-Spot Fallback (${vault.spotsLeft} left)`
@@ -515,14 +524,14 @@ async function OverviewTab({ period }: { period: AdminPeriod }) {
             >
                 <div className="adm-kpis adm-kpis-4" style={{ marginBottom: 14 }}>
                     <Kpi
-                        label="All-Time Live Revenue"
-                        value={`₹${vault.liveInrRevenue.toFixed(0)}`}
-                        hint={`+ $${vault.liveUsdRevenue.toFixed(2)} USD · £${vault.liveGbpRevenue.toFixed(2)} GBP`}
+                        label="✅ Asli Net Profit (Bank)"
+                        value={`₹${vault.liveNetProfitInr.toFixed(2)}`}
+                        hint={`Gross ₹${vault.liveInrRevenue.toFixed(2)} − ₹${vault.liveFeeInr.toFixed(2)} Razorpay fee & GST`}
                     />
                     <Kpi
-                        label={`Revenue (${period.label})`}
-                        value={`₹${vault.periodInrRevenue.toFixed(0)}`}
-                        hint={`${fmt(vault.periodPaid)} paid · $${vault.periodUsdRevenue.toFixed(2)} · £${vault.periodGbpRevenue.toFixed(2)}`}
+                        label={`Net Profit (${period.label})`}
+                        value={`₹${vault.periodNetProfitInr.toFixed(2)}`}
+                        hint={`${fmt(vault.periodPaid)} paid · Gross ₹${vault.periodInrRevenue.toFixed(2)}`}
                     />
                     <Kpi
                         label={`Checkout Funnel (${period.label})`}
@@ -540,6 +549,11 @@ async function OverviewTab({ period }: { period: AdminPeriod }) {
                         }
                         hint={`${fmt(vault.testPaidTotal)} test payments verified`}
                     />
+                </div>
+                <div style={{ marginBottom: 14 }}>
+                    <Link href={`/admin?tab=vault&${period.queryString}`} className="adm-btn sm">
+                        💰 Open Full Memory Vault &amp; Profit Command Center →
+                    </Link>
                 </div>
 
                 <div className="adm-grid">
@@ -1940,6 +1954,628 @@ async function StorageTab({ period }: { period: AdminPeriod }) {
                     )}
                 </Card>
             </div>
+        </>
+    );
+}
+
+/* ---------------- 13. Dedicated Memory Vault & Net Profit Command Center ---------------- */
+async function VaultTab({ period }: { period: AdminPeriod }) {
+    const v = await getVaultCommandCenterStats(period);
+    const rev = v.revenue;
+    const fl = v.freeLaunch;
+    const fn = v.funnel;
+    const ks = v.keepsakes;
+
+    const fmtMoney = (currency: string, amount: number) => {
+        if (currency === "INR") return `₹${amount.toFixed(2).replace(/\.00$/, "")}`;
+        if (currency === "GBP") return `£${amount.toFixed(2)}`;
+        return `$${amount.toFixed(2)}`;
+    };
+
+    const indiaActive = v.razorpayMode !== "unconfigured" && v.policy.indiaPaidEnabled !== false;
+    const intlActive = v.razorpayMode !== "unconfigured" && v.policy.internationalPaidEnabled;
+    const periodPlatformFee = Math.max(0, rev.periodFeeInr - rev.periodTaxInr);
+
+    return (
+        <>
+            {getLastAdminDbError() && (
+                <Card
+                    title="⚠️ Database Connection / Quota Paused (Your Data Is 100% Safe)"
+                    sub="Neon returned a quota or connection error, so metrics temporarily display 0 until Neon compute resumes."
+                    wide
+                >
+                    <p style={{ margin: 0, fontSize: 13.5, lineHeight: 1.5, color: "#fca5a5", fontWeight: 700 }}>
+                        {getLastAdminDbError()}
+                    </p>
+                </Card>
+            )}
+
+            {/* 1. Top 6 Executive Profit, Gross, Fee & Vault KPIs */}
+            <div className="adm-kpis">
+                <Kpi
+                    label="✅ Asli Net Profit (All-Time)"
+                    value={`₹${rev.exactNetProfitInr.toFixed(2)}`}
+                    hint={`Final bank settlement · ₹0 cloud cost (${fmt(rev.livePaidTotal)} paid)`}
+                    sparkline={v.series.map((s) => s.netProfitInr)}
+                    sparkColor="#22C55E"
+                />
+                <Kpi
+                    label={`💵 Asli Profit (${period.label})`}
+                    value={`₹${rev.periodNetProfitInr.toFixed(2)}`}
+                    hint={`Today IST: ₹${rev.todayNetProfitInr.toFixed(2)} (${rev.todayPaid} paid)`}
+                    sparkline={v.series.map((s) => s.netProfitInr)}
+                    sparkColor="#10B981"
+                />
+                <Kpi
+                    label="🧾 Customer Paid (Gross)"
+                    value={`₹${rev.combinedGrossInr.toFixed(2)}`}
+                    hint={`Razorpay deducted: -₹${rev.totalFeeInr.toFixed(2)} (₹${rev.totalPlatformFeeExclTaxInr.toFixed(2)} fee + ₹${rev.totalTaxInr.toFixed(2)} GST)`}
+                    sparkline={v.series.map((s) => s.inr)}
+                    sparkColor="#38BDF8"
+                />
+                <Kpi
+                    label="📈 Pure Profit Margin"
+                    value={rev.combinedGrossInr > 0 ? `${rev.profitMarginPct.toFixed(2)}%` : "—"}
+                    hint={
+                        rev.livePaidTotal > 0
+                            ? `Avg Profit/Sale: ₹${rev.arpuNetProfitInr.toFixed(2)} (on ₹${rev.arpuGrossInr.toFixed(0)} gross)`
+                            : "waiting for paid orders"
+                    }
+                    sparkColor="#7C5CFF"
+                />
+                <Kpi
+                    label="🎯 Modal → Paid Conversion"
+                    value={fn.checkoutOpens > 0 ? pct(fn.modalToPaidRate) : "—"}
+                    hint={`${fmt(fn.checkoutOpens)} modals → ${fmt(fn.periodPaid)} paid (${fmt(fn.cardViews)} views)`}
+                    sparkline={v.series.map((s) => s.checkouts)}
+                    sparkColor="#FF9F43"
+                />
+                <Kpi
+                    label="🛡️ Active Protected Wishes"
+                    value={ks.activeTotal}
+                    hint={`${fmt(ks.active1y)} × 1-Year · ${fmt(ks.active30d)} × 30-Day (${ks.expiring7d} expiring <7d)`}
+                    sparkline={v.series.map((s) => s.unlocks)}
+                    sparkColor="#FF5C8A"
+                />
+            </div>
+
+            {/* 1B. Exact Profit & Razorpay Fee / GST Accounting Statement */}
+            <Card
+                title={`💵 Asli Profit & Razorpay Deduction Statement — Exact Bank Settlement: ₹${rev.exactNetProfitInr.toFixed(2)}`}
+                sub="Pulled directly from Razorpay's /v1/payments API (exact paise fee & 18% GST). Neon Postgres + Backblaze B2 / Cloudinary run on $0 Free Tiers, so 100% of Bank Settlement = Pure Profit."
+                wide
+            >
+                <Table
+                    head={[
+                        "Accounting Line Item",
+                        "Today (IST)",
+                        `Selected Period (${period.label})`,
+                        "All-Time Total",
+                        "Per ₹49 Plan",
+                        "Per ₹149 Plan",
+                    ]}
+                    rows={[
+                        [
+                            <b key="g">1. Customer Paid (Gross Collected)</b>,
+                            `₹${rev.todayInr.toFixed(2)}`,
+                            `₹${rev.periodCombinedInr.toFixed(2)}`,
+                            <b>₹{rev.combinedGrossInr.toFixed(2)}</b>,
+                            "₹49.00",
+                            "₹149.00",
+                        ],
+                        [
+                            <span key="f" style={{ opacity: 0.88 }}>2. Razorpay Platform Fee (2.00%)</span>,
+                            rev.todayInr > 0 ? `-₹${Math.max(0, rev.todayInr - rev.todayNetProfitInr - (rev.todayInr - rev.todayNetProfitInr) * (0.18 / 1.18)).toFixed(2)}` : "₹0.00",
+                            rev.periodFeeInr > 0 ? `-₹${periodPlatformFee.toFixed(2)}` : "₹0.00",
+                            <span key="af" style={{ color: "#f59e0b", fontWeight: 700 }}>-₹{rev.totalPlatformFeeExclTaxInr.toFixed(2)}</span>,
+                            "-₹0.98",
+                            "-₹2.98",
+                        ],
+                        [
+                            <span key="t" style={{ opacity: 0.88 }}>3. 18% GST on Razorpay Fee</span>,
+                            rev.todayInr > 0 ? `-₹${((rev.todayInr - rev.todayNetProfitInr) * (0.18 / 1.18)).toFixed(2)}` : "₹0.00",
+                            rev.periodTaxInr > 0 ? `-₹${rev.periodTaxInr.toFixed(2)}` : "₹0.00",
+                            <span key="at" style={{ color: "#f59e0b", fontWeight: 700 }}>-₹{rev.totalTaxInr.toFixed(2)}</span>,
+                            "-₹0.18",
+                            "-₹0.54",
+                        ],
+                        [
+                            <span key="c" style={{ opacity: 0.88 }}>4. Cloud Hosting Cost (Neon DB + Backblaze B2)</span>,
+                            "₹0.00",
+                            "₹0.00",
+                            <span key="ac" style={{ color: "#22c55e", fontWeight: 700 }}>₹0.00 (Free Tier)</span>,
+                            "₹0.00",
+                            "₹0.00",
+                        ],
+                        [
+                            <b key="n" style={{ color: "#22c55e", fontSize: 14 }}>= ASLI FINAL PROFIT (In Your Bank Account)</b>,
+                            <b key="tn" style={{ color: "#22c55e", fontSize: 14 }}>₹{rev.todayNetProfitInr.toFixed(2)}</b>,
+                            <b key="pn" style={{ color: "#22c55e", fontSize: 14 }}>₹{rev.periodNetProfitInr.toFixed(2)}</b>,
+                            <b key="an" style={{ color: "#22c55e", fontSize: 14.5 }}>₹{rev.exactNetProfitInr.toFixed(2)}</b>,
+                            <b key="p49" style={{ color: "#22c55e" }}>₹47.84 (97.63%)</b>,
+                            <b key="p149" style={{ color: "#22c55e" }}>₹145.48 (97.64%)</b>,
+                        ],
+                    ]}
+                />
+            </Card>
+
+            {/* 2. Live Razorpay Control Switchboard & Pending UPI Reconciler */}
+            <Card
+                title={`🎛️ Live Razorpay & Regional Routing Switchboard (${
+                    v.razorpayMode === "live"
+                        ? "🟢 LIVE GATEWAY ACTIVE"
+                        : v.razorpayMode === "test"
+                            ? "🧪 TEST GATEWAY ACTIVE"
+                            : "⏸️ KEYS NOT SET ON THIS HOST"
+                })`}
+                sub="Control India (INR) and International (USD / GBP) checkout modes live in 1 click without redeploying, and sync exact Razorpay settlements."
+                wide
+            >
+                <div className="adm-ai-ctrl">
+                    <div className="adm-ai-switches">
+                        <div className="adm-ai-sw-card">
+                            <div>
+                                <b>
+                                    🇮🇳 India Checkout (INR):{" "}
+                                    {indiaActive
+                                        ? v.razorpayMode === "live"
+                                            ? "🟢 Live Razorpay Paid (₹49 → ₹47.84 net / ₹149 → ₹145.48 net)"
+                                            : "🧪 Test Razorpay Paid (₹49 / ₹149)"
+                                        : "🎁 Free Early-Spot Mode"}
+                                </b>
+                                <small>
+                                    {indiaActive
+                                        ? "Indian visitors see 1-tap UPI (GPay, PhonePe, Paytm), Cards & Netbanking for ₹49 (30d) and ₹149 (1y)."
+                                        : "Paused paid checkout in India — visitors temporarily claim free launch spots."}
+                                </small>
+                            </div>
+                            <form action={toggleIndiaVaultAction}>
+                                <input type="hidden" name="enable" value={indiaActive ? "0" : "1"} />
+                                <button type="submit" className={`adm-btn ${indiaActive ? "ghost" : ""}`}>
+                                    {indiaActive ? "Pause India Paid" : "🟢 Enable India Paid"}
+                                </button>
+                            </form>
+                        </div>
+
+                        <div className="adm-ai-sw-card">
+                            <div>
+                                <b>
+                                    🌍 International (USD / GBP):{" "}
+                                    {intlActive
+                                        ? "🟢 Live Razorpay Paid ($2.49/$4.99 · £1.99/£3.99)"
+                                        : `🎁 Free Early Claim (${fl.spotsLeft}/${fl.totalSpots} spots left)`}
+                                </b>
+                                <small>
+                                    {intlActive
+                                        ? "Global & UK buyers pay directly in USD ($2.49/$4.99) and GBP (£1.99/£3.99) via Visa/Mastercard/Amex."
+                                        : "Safe mode while Razorpay International KYC is under bank review: global buyers unlock free so 0 international cards fail!"}
+                                </small>
+                            </div>
+                            <form action={toggleInternationalVaultAction}>
+                                <input type="hidden" name="enable" value={v.policy.internationalPaidEnabled ? "0" : "1"} />
+                                <button type="submit" className={`adm-btn ${v.policy.internationalPaidEnabled ? "ghost" : ""}`}>
+                                    {v.policy.internationalPaidEnabled
+                                        ? "Switch Intl to Free Claim"
+                                        : "💳 Enable Intl Paid Razorpay"}
+                                </button>
+                            </form>
+                        </div>
+
+                        <div className="adm-ai-sw-card" style={{ gridColumn: "1 / -1" }}>
+                            <div>
+                                <b>
+                                    🔄 Sync Exact Razorpay Settlements &amp; Pending Mobile UPI ({fmt(rev.unpaidRecent7d)} open modal order{rev.unpaidRecent7d === 1 ? "" : "s"} in last 7d)
+                                </b>
+                                <small>
+                                    Verifies any mobile UPI order where the buyer closed their browser tab AND pulls exact Razorpay fee, GST, and final bank payout figures.
+                                </small>
+                            </div>
+                            <form action={reconcilePendingVaultOrdersAction}>
+                                <button type="submit" className="adm-btn ghost">
+                                    🔄 Sync &amp; Reconcile Razorpay Payments
+                                </button>
+                            </form>
+                        </div>
+                    </div>
+                </div>
+            </Card>
+
+            {/* 3. Smart Data-Driven Revenue & Vault Intelligence */}
+            {v.insights.length > 0 && (
+                <Card
+                    title="💡 Smart Memory Vault Intelligence & Profit Insights"
+                    sub="Auto-diagnosed from your live checkout funnel, surface conversion rates, plan mix, and active Vault wish engagement."
+                    wide
+                >
+                    <div className="adm-grid">
+                        {v.insights.map((ins, idx) => (
+                            <div
+                                key={idx}
+                                style={{
+                                    padding: "12px 14px",
+                                    borderRadius: 14,
+                                    border:
+                                        ins.tone === "good"
+                                            ? "1px solid rgba(34,197,94,0.32)"
+                                            : ins.tone === "warn"
+                                                ? "1px solid rgba(245,158,11,0.35)"
+                                                : "1px solid rgba(124,92,255,0.28)",
+                                    background:
+                                        ins.tone === "good"
+                                            ? "rgba(34,197,94,0.07)"
+                                            : ins.tone === "warn"
+                                                ? "rgba(245,158,11,0.07)"
+                                                : "rgba(124,92,255,0.07)",
+                                }}
+                            >
+                                <div style={{ fontWeight: 800, fontSize: 13.5, marginBottom: 4 }}>
+                                    {ins.icon} {ins.title}
+                                </div>
+                                <div style={{ fontSize: 12.5, lineHeight: 1.48, opacity: 0.86 }}>{ins.detail}</div>
+                            </div>
+                        ))}
+                    </div>
+                </Card>
+            )}
+
+            {/* 4. Interactive Hourly / Daily Profit & Checkout Trend */}
+            <Card
+                title={
+                    period.isSingleDay
+                        ? `📈 Hourly Asli Net Profit & Checkout Trend (${period.label} · IST)`
+                        : `📈 Daily Asli Net Profit & Checkout Trend (${period.label})`
+                }
+                sub="Hover any point or toggle series to compare Asli Bank Profit (₹), Customer Gross (₹), Card Views, and Checkout Modals."
+                wide
+            >
+                <InteractiveLineChart
+                    labels={v.series.map((s) => s.day)}
+                    series={[
+                        { name: "Asli Net Profit (₹)", color: "#22C55E", values: v.series.map((s) => s.netProfitInr) },
+                        { name: "Customer Gross (₹)", color: "#38BDF8", values: v.series.map((s) => s.inr) },
+                        { name: "Vault Card Views", color: "#7C5CFF", values: v.series.map((s) => s.views) },
+                        { name: "Checkout Modals Opened", color: "#FF9F43", values: v.series.map((s) => s.checkouts) },
+                    ]}
+                />
+            </Card>
+
+            {/* 5. Four Visual Profit & Health Gauges + Conversion Funnel */}
+            <Card
+                title={`📊 Checkout Conversion Funnel & Health Gauges (${period.label})`}
+                sub="Tracks exact progression from seeing KeepAliveCard → opening Razorpay Checkout → completing payment / unlock."
+                wide
+            >
+                <div className="adm-gauge-grid" style={{ marginBottom: 16 }}>
+                    <GaugeMeter
+                        title="Modal → Paid Completion"
+                        valueLabel={fn.checkoutOpens > 0 ? pct(fn.modalToPaidRate) : "—"}
+                        subLabel={`${fmt(fn.periodPaid)} paid of ${fmt(fn.checkoutOpens)} Razorpay modals opened`}
+                        ratio={fn.modalToPaidRate}
+                        tone="growth"
+                    />
+                    <GaugeMeter
+                        title="Net Profit Margin"
+                        valueLabel={rev.combinedGrossInr > 0 ? `${rev.profitMarginPct.toFixed(1)}%` : "97.6%"}
+                        subLabel={`₹${rev.exactNetProfitInr.toFixed(2)} profit kept from ₹${rev.combinedGrossInr.toFixed(2)} collected`}
+                        ratio={rev.combinedGrossInr > 0 ? rev.profitMarginPct / 100 : 0.976}
+                        tone="growth"
+                    />
+                    <GaugeMeter
+                        title="1-Year High-Ticket Mix"
+                        valueLabel={
+                            v.planSplit[0].n + v.planSplit[1].n > 0
+                                ? pct(v.planSplit[0].n / (v.planSplit[0].n + v.planSplit[1].n))
+                                : "—"
+                        }
+                        subLabel={`${fmt(v.planSplit[0].n)} × 1-Year (₹145.48 net) vs ${fmt(v.planSplit[1].n)} × 30-Day (₹47.84 net)`}
+                        ratio={
+                            v.planSplit[0].n + v.planSplit[1].n > 0
+                                ? v.planSplit[0].n / (v.planSplit[0].n + v.planSplit[1].n)
+                                : 0
+                        }
+                        tone="growth"
+                    />
+                    <GaugeMeter
+                        title="Early Free Global Pool"
+                        valueLabel={`${fl.claimed} / ${fl.totalSpots}`}
+                        subLabel={`${fl.spotsLeft} free global spots left ($${fl.usdIntent.toFixed(2)} + ₹${fl.inrIntent.toFixed(0)} validated)`}
+                        ratio={fl.claimed / Math.max(1, fl.totalSpots)}
+                        tone="quota"
+                    />
+                </div>
+
+                <Funnel
+                    steps={[
+                        { key: "1. Saw Memory Vault Card (Keep This Wish Alive)", n: Math.max(fn.cardViews, fn.checkoutOpens, fn.periodTotalUnlocks) },
+                        { key: "2. Clicked Plan / Opened Checkout Modal", n: Math.max(fn.checkoutOpens, fn.periodPaid) + fn.periodFree },
+                        { key: "3. Unlocked Memory Vault (Paid + Early Global Free)", n: fn.periodTotalUnlocks },
+                        { key: "4. Completed Live Razorpay Payment", n: fn.periodPaid },
+                    ]}
+                />
+            </Card>
+
+            {/* 6. Surface-by-Surface Profit & Conversion Matrix */}
+            <Card
+                title={`🏆 Screen-by-Screen Profit & Conversion Matrix (${period.label})`}
+                sub="Compares Creator vs Recipient buying behavior and exact Net Bank Profit across all 4 surfaces where Memory Vault appears."
+                wide
+            >
+                <Table
+                    head={[
+                        "Placement Screen",
+                        "Buyer Side",
+                        "Card Views",
+                        "Modal Opens",
+                        "Live Paid",
+                        "Free Unlocks",
+                        "Modal → Paid %",
+                        "Customer Gross",
+                        "Razorpay Fee+GST",
+                        "✅ Asli Net Profit",
+                    ]}
+                    rows={v.surfaceMatrix.map((s) => [
+                        <b key="l">{s.label}</b>,
+                        <span key="w" className={`adm-tag ${s.who === "Recipient" ? "good" : ""}`}>
+                            {s.who === "Recipient" ? "🎂 Recipient" : "🎁 Creator"}
+                        </span>,
+                        fmt(s.views),
+                        fmt(s.checkouts),
+                        <b key="p">{fmt(s.paidOrders)}</b>,
+                        fmt(s.freeClaims),
+                        s.checkouts > 0 ? pct(s.modalToPaidRate) : "—",
+                        <span key="gr">
+                            ₹{s.inrRevenue.toFixed(2)}
+                            {s.usdRevenue > 0 ? ` · $${s.usdRevenue.toFixed(2)}` : ""}
+                            {s.gbpRevenue > 0 ? ` · £${s.gbpRevenue.toFixed(2)}` : ""}
+                        </span>,
+                        s.feeInr > 0 ? (
+                            <span key="fe" style={{ color: "#f59e0b" }}>-₹{s.feeInr.toFixed(2)}</span>
+                        ) : (
+                            "—"
+                        ),
+                        <b key="np" style={{ color: s.netProfitInr > 0 ? "#22c55e" : undefined }}>
+                            ₹{s.netProfitInr.toFixed(2)}
+                        </b>,
+                    ])}
+                    empty="No surface activity recorded in this period yet."
+                />
+            </Card>
+
+            {/* 7. Plan Mix, Payment Methods, Countries & Peak Buying Hours */}
+            <div className="adm-grid">
+                <Card title="💎 Plan Duration Split (1-Year vs 30-Days)" sub="All-time paid + early unlocks.">
+                    <DonutChart items={v.planSplit} centerLabel="Unlocks" />
+                </Card>
+
+                <Card title="💳 Payment Method & Unlock Source" sub="How buyers pay (UPI, Card, Netbanking vs Early Free).">
+                    <DonutChart items={v.methodSplit} centerLabel="Unlocks" />
+                </Card>
+
+                <Card title="🌍 Top Countries & Currencies" sub="Where Memory Vault unlocks come from.">
+                    <Bars items={v.countries} empty="No country data yet" />
+                </Card>
+
+                <Card title="🕛 Peak Buying Hours (IST)" sub="Exact hours when creators & recipients unlock Memory Vault.">
+                    <Bars items={v.peakHours} empty="No hourly unlock data yet" />
+                </Card>
+            </div>
+
+            {/* 8. Complete Razorpay Orders & Exact Profit Ledger */}
+            <Card
+                title={`🧾 Razorpay Orders & Exact Bank Profit Ledger (Latest ${v.allOrders.length} — Live Paid, Unpaid Modals & Test)`}
+                sub={`All-Time Verified Math: Customer Gross ₹${rev.combinedGrossInr.toFixed(2)} − Razorpay Fee & GST ₹${rev.totalFeeInr.toFixed(2)} = Asli Bank Profit ₹${rev.exactNetProfitInr.toFixed(2)}. Toggle any founder test order between Live and Test anytime.`}
+                wide
+            >
+                <Table
+                    head={[
+                        "Status",
+                        "Order / Payment ID",
+                        "Wish ID",
+                        "Customer Paid (Gross)",
+                        "Razorpay Fee + GST",
+                        "✅ Asli Final Profit",
+                        "Method · Screen",
+                        "Time · Expiry",
+                        "Actions",
+                    ]}
+                    rows={v.allOrders.map((o2) => {
+                        const statusTag =
+                            o2.status === "paid" ? (
+                                o2.isTest ? (
+                                    <span className="adm-tag warn">🧪 TEST PAID</span>
+                                ) : (
+                                    <span className="adm-tag good">🟢 LIVE PAID</span>
+                                )
+                            ) : o2.status === "failed" ? (
+                                <span className="adm-tag bad">❌ FAILED</span>
+                            ) : (
+                                <span className="adm-tag">{o2.isTest ? "🧪 TEST OPEN" : "⏳ MODAL OPEN"}</span>
+                            );
+
+                        const platFee = Math.max(0, o2.feeInr - o2.taxInr);
+
+                        return [
+                            statusTag,
+                            <span key="ord">
+                                <code>{o2.orderId}</code>
+                                {o2.paymentId ? (
+                                    <small style={{ display: "block", opacity: 0.72 }}>{o2.paymentId}</small>
+                                ) : null}
+                            </span>,
+                            <code key="w">{o2.wishId}</code>,
+                            <span key="gr">
+                                <b>
+                                    {o2.plan === "1y" ? "1 Year" : "30 Days"} · {fmtMoney(o2.currency, o2.amount)}
+                                </b>
+                                <small style={{ display: "block", opacity: 0.7 }}>
+                                    {o2.country || o2.region}
+                                </small>
+                            </span>,
+                            o2.status === "paid" && !o2.isTest ? (
+                                <span key="fee" style={{ color: "#f59e0b" }}>
+                                    <b>-₹{o2.feeInr.toFixed(2)}</b>
+                                    <small style={{ display: "block", opacity: 0.78 }}>
+                                        ₹{platFee.toFixed(2)} + ₹{o2.taxInr.toFixed(2)} GST
+                                    </small>
+                                </span>
+                            ) : (
+                                "—"
+                            ),
+                            o2.status === "paid" && !o2.isTest ? (
+                                <span key="net">
+                                    <b style={{ color: "#22c55e", fontSize: 13.5 }}>₹{o2.netProfitInr.toFixed(2)}</b>
+                                    <small style={{ display: "block", opacity: 0.75 }}>
+                                        {o2.exactFromGateway ? "✓ Razorpay Verified" : "~Est. Settlement"}
+                                    </small>
+                                </span>
+                            ) : o2.status === "paid" && o2.isTest ? (
+                                <small key="tst" style={{ opacity: 0.7 }}>₹0 (Test)</small>
+                            ) : (
+                                "—"
+                            ),
+                            `${o2.method.toUpperCase()} · ${o2.who} (${o2.surface})`,
+                            <span key="tm">
+                                <span style={{ display: "block" }}>{when(o2.paidAt || o2.createdAt)}</span>
+                                {o2.keepUntil && o2.daysLeft > 0 ? (
+                                    <small style={{ color: "#22c55e", fontWeight: 700 }}>
+                                        Saved ({o2.daysLeft}d left)
+                                    </small>
+                                ) : null}
+                            </span>,
+                            <span key="act" style={{ display: "inline-flex", gap: 6, flexWrap: "wrap" }}>
+                                {o2.stillActive && (
+                                    <a
+                                        href={`/wish/${o2.wishId}`}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="adm-btn sm ghost"
+                                    >
+                                        Preview
+                                    </a>
+                                )}
+                                {o2.status === "paid" && (
+                                    <form action={toggleVaultOrderModeAction} style={{ display: "inline" }}>
+                                        <input type="hidden" name="orderId" value={o2.orderId} />
+                                        <input type="hidden" name="makeTest" value={o2.isTest ? "0" : "1"} />
+                                        <button
+                                            type="submit"
+                                            className="adm-btn sm ghost"
+                                            title={
+                                                o2.isTest
+                                                    ? "Count this order in Live Profit"
+                                                    : "Mark as Founder Test Order (exclude from Live Profit)"
+                                            }
+                                        >
+                                            {o2.isTest ? "🟢 Count Live" : "🧪 Mark Test"}
+                                        </button>
+                                    </form>
+                                )}
+                            </span>,
+                        ];
+                    })}
+                    empty="No Razorpay orders created yet."
+                />
+            </Card>
+
+            {/* 9. Active Protected Memory Vault Keepsakes & Countdown Monitor */}
+            <Card
+                title={`🛡️ Active Protected Memory Vault Wishes (${fmt(ks.activeTotal)} Live Keepsakes)`}
+                sub="Every wish currently immune to the 10-hour auto-destruct timer, ordered by Paid status & view engagement. Read-Only Preview never affects timers or view counts."
+                wide
+            >
+                <Table
+                    head={[
+                        "Wish ID / Custom Link",
+                        "Unlock Type",
+                        "Plan",
+                        "Views",
+                        "Recipient Status",
+                        "Days Remaining",
+                        "Protected Until (IST)",
+                        "Preview",
+                    ]}
+                    rows={v.activeKeepsakes.map((ak) => [
+                        <span key="id">
+                            <code>{ak.wishId}</code>
+                            {ak.slug ? <small style={{ display: "block", opacity: 0.75 }}>/w/{ak.slug}</small> : null}
+                        </span>,
+                        ak.source === "paid_live" ? (
+                            <span key="src" className="adm-tag good">
+                                💳 PAID ({fmtMoney(ak.currency, ak.amount)})
+                            </span>
+                        ) : ak.source === "paid_test" ? (
+                            <span key="src" className="adm-tag warn">
+                                🧪 TEST PAID
+                            </span>
+                        ) : (
+                            <span key="src" className="adm-tag">
+                                🎁 FREE {ak.spotNumber ? `#${ak.spotNumber}` : ""}
+                            </span>
+                        ),
+                        <b key="pl">{ak.plan === "1y" ? "1 Full Year" : "30 Days"}</b>,
+                        <b key="vw">{fmt(ak.views)}</b>,
+                        <span key="op" className={`adm-tag ${ak.opened ? "good" : "warn"}`}>
+                            {ak.opened ? "Opened" : "Unopened"}
+                        </span>,
+                        <b
+                            key="dl"
+                            style={{
+                                color: ak.daysLeft <= 7 ? "#f59e0b" : "#22c55e",
+                            }}
+                        >
+                            {ak.daysLeft} days left
+                        </b>,
+                        when(ak.keepUntil),
+                        <a
+                            key="pv"
+                            href={`/wish/${ak.wishId}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="adm-btn sm ghost"
+                        >
+                            Open (Read-Only)
+                        </a>,
+                    ])}
+                    empty="No active Memory Vault keepsakes right now."
+                />
+            </Card>
+
+            {/* 10. Pre-Launch / International Early Free Supporters Ledger */}
+            {v.freeClaims.length > 0 && (
+                <Card
+                    title={`🎁 Early Free Supporters Cohort (${fl.claimed} / ${fl.totalSpots} Claimed · ${fl.spotsLeft} Left for Global Pending KYC)`}
+                    sub={`Validated ₹${fl.inrIntent.toFixed(0)} INR + $${fl.usdIntent.toFixed(2)} USD + £${fl.gbpIntent.toFixed(2)} GBP purchase intent before Razorpay launch.`}
+                    wide
+                >
+                    <Table
+                        head={["Spot", "Wish ID", "Plan & Listed Price", "Who · Screen", "Claimed At", "Saved Until", "Preview"]}
+                        rows={v.freeClaims.map((c) => [
+                            <b key="sp">#{c.spot || "—"}</b>,
+                            <code key="id">{c.wishId}</code>,
+                            `${c.plan === "1y" ? "1 Year" : "30 Days"} · ${fmtMoney(c.currency, c.price)} (${c.country || c.region})`,
+                            `${c.who} · ${c.surface}`,
+                            when(c.createdAt),
+                            when(c.keepUntil),
+                            c.stillActive ? (
+                                <a
+                                    key="p"
+                                    href={`/wish/${c.wishId}`}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="adm-btn sm ghost"
+                                >
+                                    Open (Read-Only)
+                                </a>
+                            ) : (
+                                <span key="exp" style={{ opacity: 0.55 }}>
+                                    Expired
+                                </span>
+                            ),
+                        ])}
+                        empty="No free claims recorded."
+                    />
+                </Card>
+            )}
         </>
     );
 }

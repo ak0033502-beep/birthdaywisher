@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { fulfillPaidVaultOrder } from "@/lib/db";
-import { verifyRazorpayWebhookSignature } from "@/lib/razorpay";
+import { computeRazorpaySettlementFromEntity, verifyRazorpayWebhookSignature } from "@/lib/razorpay";
 
 export const dynamic = "force-dynamic";
 
@@ -31,6 +31,11 @@ export async function POST(req: Request) {
                         order_id?: string;
                         status?: string;
                         method?: string;
+                        amount?: number;
+                        currency?: string;
+                        base_amount?: number;
+                        fee?: number;
+                        tax?: number;
                     };
                 };
                 order?: {
@@ -49,10 +54,12 @@ export async function POST(req: Request) {
             const method = typeof paymentEntity?.method === "string" ? paymentEntity.method : null;
 
             if (/^order_[A-Za-z0-9]+$/.test(orderId) && /^pay_[A-Za-z0-9]+$/.test(paymentId)) {
+                const settlement = paymentEntity ? computeRazorpaySettlementFromEntity(paymentEntity) : null;
                 await fulfillPaidVaultOrder({
                     orderId,
                     paymentId,
                     paymentMethod: method,
+                    settlement,
                 });
             }
         }

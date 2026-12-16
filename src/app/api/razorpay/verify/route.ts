@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { fulfillPaidVaultOrder, getVaultOrderByOrderId } from "@/lib/db";
 import {
-    fetchRazorpayPaymentMethod,
+    fetchRazorpayPaymentSettlement,
     getRazorpayKeyMode,
     isRazorpayConfigured,
     verifyRazorpayPaymentSignature,
@@ -87,14 +87,15 @@ export async function POST(req: Request) {
             );
         }
 
-        // 3. Best-effort lookup of payment method (upi / card / netbanking / wallet)
-        const paymentMethod = await fetchRazorpayPaymentMethod(paymentId);
+        // 3. Fetch exact Razorpay settlement (payment method + exact fee + 18% GST + net bank payout ₹47.84)
+        const settlement = await fetchRazorpayPaymentSettlement(paymentId);
 
         // 4. Idempotent fulfillment
         const fulfilled = await fulfillPaidVaultOrder({
             orderId,
             paymentId,
-            paymentMethod,
+            paymentMethod: settlement?.method ?? null,
+            settlement,
         });
 
         if (fulfilled.status === "order_not_found") {

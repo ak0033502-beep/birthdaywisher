@@ -12,12 +12,11 @@ import {
 export type RazorpayKeyMode = "live" | "test" | "unconfigured";
 
 export interface VaultCheckoutPolicy {
+    /** India (`IN`) paid Razorpay checkout (`₹49` / `₹149`). Default `true` whenever keys are configured. */
+    indiaPaidEnabled: boolean;
     /**
-     * When false (default while Razorpay International KYC is under review),
-     * India (`IN`) uses paid Razorpay checkout (`₹49` / `₹149`), while International
-     * (`GLOBAL` / `GB`) continues receiving 100% Free Early-Supporter Vault claims!
-     * Once Razorpay approves International payments, toggle ON in `/admin` (or set
-     * `RAZORPAY_INTERNATIONAL_ENABLED=true`).
+     * International (`GLOBAL` / `GB`) paid Razorpay checkout (`$2.49`/`$4.99`, `£1.99`/`£3.99`).
+     * Default `false` while Razorpay International KYC is under review so global users get Free Early Claims.
      */
     internationalPaidEnabled: boolean;
     updatedAt?: string;
@@ -31,26 +30,41 @@ export async function getVaultCheckoutPolicy(): Promise<VaultCheckoutPolicy> {
     if (gVaultPolicy.__bwVaultPolicy && gVaultPolicy.__bwVaultPolicy.expiresAt > Date.now()) {
         return gVaultPolicy.__bwVaultPolicy.val;
     }
-    const envDefault = (process.env.RAZORPAY_INTERNATIONAL_ENABLED || "").trim().toLowerCase() === "true";
-    let val: VaultCheckoutPolicy = { internationalPaidEnabled: envDefault };
+    const envIntl = (process.env.RAZORPAY_INTERNATIONAL_ENABLED || "").trim().toLowerCase() === "true";
+    let val: VaultCheckoutPolicy = {
+        indiaPaidEnabled: true,
+        internationalPaidEnabled: envIntl,
+    };
     try {
-        const stored = await kvGet<VaultCheckoutPolicy>("vault_checkout_policy");
-        if (stored?.v && typeof stored.v.internationalPaidEnabled === "boolean") {
+        const stored = await kvGet<Partial<VaultCheckoutPolicy>>("vault_checkout_policy");
+        if (stored?.v) {
             val = {
-                internationalPaidEnabled: stored.v.internationalPaidEnabled,
+                indiaPaidEnabled: typeof stored.v.indiaPaidEnabled === "boolean" ? stored.v.indiaPaidEnabled : true,
+                internationalPaidEnabled:
+                    typeof stored.v.internationalPaidEnabled === "boolean"
+                        ? stored.v.internationalPaidEnabled
+                        : envIntl,
                 updatedAt: stored.v.updatedAt || stored.updated_at,
             };
         }
     } catch {
-        // fallback to env default
+        // fallback to defaults
     }
     gVaultPolicy.__bwVaultPolicy = { val, expiresAt: Date.now() + 60_000 };
     return val;
 }
 
-export async function setInternationalPaidEnabled(enabled: boolean): Promise<VaultCheckoutPolicy> {
+export async function updateVaultCheckoutPolicy(
+    patch: Partial<Pick<VaultCheckoutPolicy, "indiaPaidEnabled" | "internationalPaidEnabled">>,
+): Promise<VaultCheckoutPolicy> {
+    const cur = await getVaultCheckoutPolicy();
     const val: VaultCheckoutPolicy = {
-        internationalPaidEnabled: Boolean(enabled),
+        indiaPaidEnabled:
+            typeof patch.indiaPaidEnabled === "boolean" ? patch.indiaPaidEnabled : cur.indiaPaidEnabled,
+        internationalPaidEnabled:
+            typeof patch.internationalPaidEnabled === "boolean"
+                ? patch.internationalPaidEnabled
+                : cur.internationalPaidEnabled,
         updatedAt: new Date().toISOString(),
     };
     await kvSet("vault_checkout_policy", val);
@@ -58,13 +72,19 @@ export async function setInternationalPaidEnabled(enabled: boolean): Promise<Vau
     return val;
 }
 
+export async function setInternationalPaidEnabled(enabled: boolean): Promise<VaultCheckoutPolicy> {
+    return updateVaultCheckoutPolicy({ internationalPaidEnabled: Boolean(enabled) });
+}
+
 export function shouldUseRazorpayForRegion(
     region: VaultRegion,
-    internationalPaidEnabled: boolean,
+    policyOrIntl: boolean | Pick<VaultCheckoutPolicy, "indiaPaidEnabled" | "internationalPaidEnabled">,
 ): boolean {
     if (!isRazorpayConfigured()) return false;
-    if (region === "IN") return true;
-    return Boolean(internationalPaidEnabled);
+    const indiaOn = typeof policyOrIntl === "boolean" ? true : policyOrIntl.indiaPaidEnabled !== false;
+    const intlOn = typeof policyOrIntl === "boolean" ? policyOrIntl : Boolean(policyOrIntl.internationalPaidEnabled);
+    if (region === "IN") return indiaOn;
+    return intlOn;
 }
 
 export interface RazorpayCredentials {
@@ -283,24 +303,89 @@ export async function createRazorpayGatewayOrder(input: {
     throw new Error(primary.description);
 }
 
+export interface RazorpaySettlementBreakdown {
+    method: string | null;
+    grossInr: number;
+    totalFeeInr: number; // Razorpay fee + 18% GST combined (exact `fee / 100` from Razorpay API)
+    gstTaxInr: number;   // 18% GST portion (`tax / 100` from Razorpay API)
+    netProfitInr: number; // Exact final bank settlement (`grossInr - totalFeeInr`, e.g. ₹49.00 - ₹1.16 = ₹47.84)
+}
+
+export function computeRazorpaySettlementFromEntity(entity: {
+    amount?: number;
+    currency?: string;
+    base_amount?: number;
+    fee?: number;
+    tax?: number;
+    method?: string;
+}): RazorpaySettlementBreakdown | null {
+    const rawAmount = Number(entity.amount);
+    if (!Number.isFinite(rawAmount) || rawAmount <= 0) return null;
+
+    const currency = (entity.currency || "INR").toUpperCase();
+    const baseSubunits =
+        currency === "INR"
+            ? rawAmount
+            : typeof entity.base_amount === "number" && entity.base_amount > 0
+                ? entity.base_amount
+                : currency === "GBP"
+                    ? Math.round(rawAmount * 108)
+                    : Math.round(rawAmount * 85);
+
+    const grossInr = Math.round(baseSubunits) / 100;
+    const hasExactFee = typeof entity.fee === "number" && Number.isFinite(entity.fee) && entity.fee >= 0;
+    const feeSubunits = hasExactFee ? Math.round(entity.fee!) : Math.round(baseSubunits * 0.0236);
+    const hasExactTax = typeof entity.tax === "number" && Number.isFinite(entity.tax) && entity.tax >= 0;
+    const taxSubunits = hasExactTax
+        ? Math.round(entity.tax!)
+        : Math.round(feeSubunits - feeSubunits / 1.18);
+
+    const totalFeeInr = feeSubunits / 100;
+    const gstTaxInr = taxSubunits / 100;
+    const netProfitInr = Math.max(0, Math.round(baseSubunits - feeSubunits) / 100);
+
+    return {
+        method: typeof entity.method === "string" && entity.method ? entity.method.slice(0, 32) : null,
+        grossInr,
+        totalFeeInr,
+        gstTaxInr,
+        netProfitInr,
+    };
+}
+
 /**
- * Fetches payment method details for a verified payment ID (best-effort, non-blocking).
+ * Fetches exact payment method, Razorpay fee, GST tax, and final net bank settlement (`₹47.84` on `₹49`)
+ * directly from Razorpay `/v1/payments/{id}`.
  */
-export async function fetchRazorpayPaymentMethod(paymentId: string): Promise<string | null> {
+export async function fetchRazorpayPaymentSettlement(
+    paymentId: string,
+): Promise<RazorpaySettlementBreakdown | null> {
     const creds = getRazorpayCredentials();
     if (!creds || !/^pay_[A-Za-z0-9]+$/.test(paymentId)) return null;
     try {
         const res = await fetch(`https://api.razorpay.com/v1/payments/${encodeURIComponent(paymentId)}`, {
             headers: { Authorization: basicAuthHeader(creds) },
             cache: "no-store",
-            signal: AbortSignal.timeout(3_500),
+            signal: AbortSignal.timeout(4_000),
         });
         if (!res.ok) return null;
-        const data = (await res.json()) as { method?: string };
-        return typeof data.method === "string" && data.method ? data.method.slice(0, 32) : null;
+        const data = (await res.json()) as {
+            amount?: number;
+            currency?: string;
+            base_amount?: number;
+            fee?: number;
+            tax?: number;
+            method?: string;
+        };
+        return computeRazorpaySettlementFromEntity(data);
     } catch {
         return null;
     }
+}
+
+export async function fetchRazorpayPaymentMethod(paymentId: string): Promise<string | null> {
+    const details = await fetchRazorpayPaymentSettlement(paymentId);
+    return details?.method ?? null;
 }
 
 /**
@@ -310,7 +395,10 @@ export async function fetchRazorpayPaymentMethod(paymentId: string): Promise<str
 export async function reconcileRazorpayOrderPayment(
     orderId: string,
     expectedSubunits: number,
-): Promise<{ paid: true; paymentId: string; method: string | null } | { paid: false }> {
+): Promise<
+    | { paid: true; paymentId: string; method: string | null; settlement: RazorpaySettlementBreakdown | null }
+    | { paid: false }
+> {
     const creds = getRazorpayCredentials();
     if (!creds || !/^order_[A-Za-z0-9]+$/.test(orderId)) return { paid: false };
 
@@ -327,6 +415,9 @@ export async function reconcileRazorpayOrderPayment(
                 status?: string;
                 amount?: number;
                 currency?: string;
+                base_amount?: number;
+                fee?: number;
+                tax?: number;
                 method?: string;
             }>;
         };
@@ -339,6 +430,7 @@ export async function reconcileRazorpayOrderPayment(
                 paid: true,
                 paymentId: captured.id,
                 method: typeof captured.method === "string" ? captured.method.slice(0, 32) : null,
+                settlement: computeRazorpaySettlementFromEntity(captured),
             };
         }
 
@@ -364,10 +456,12 @@ export async function reconcileRazorpayOrderPayment(
                 },
             );
             if (capRes.ok) {
+                const capJson = (await capRes.json().catch(() => authorized)) as typeof authorized;
                 return {
                     paid: true,
                     paymentId: authorized.id,
                     method: typeof authorized.method === "string" ? authorized.method.slice(0, 32) : null,
+                    settlement: computeRazorpaySettlementFromEntity(capJson || authorized),
                 };
             }
         }

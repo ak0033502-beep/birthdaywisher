@@ -77,7 +77,7 @@ export async function GET(req: Request) {
         const { region, country } = resolveVaultRegion(countryHeader, tz);
         const config = getVaultRegionConfig(region);
         const policy = await getVaultCheckoutPolicy();
-        const rzpActiveForRegion = shouldUseRazorpayForRegion(region, policy.internationalPaidEnabled);
+        const rzpActiveForRegion = shouldUseRazorpayForRegion(region, policy);
         const razorpayMode = getRazorpayKeyMode();
 
         let status = await getVaultStatus(wishId || undefined);
@@ -92,6 +92,7 @@ export async function GET(req: Request) {
                         orderId: pending.orderId,
                         paymentId: rec.paymentId,
                         paymentMethod: rec.method,
+                        settlement: rec.settlement,
                     });
                     if (fulfilled.status !== "order_not_found") {
                         status = fulfilled;
@@ -166,7 +167,7 @@ export async function POST(req: Request) {
         const config = getVaultRegionConfig(region);
 
         // Security gate: regions with paid Razorpay active (e.g. India IN) cannot claim free spots
-        if (shouldUseRazorpayForRegion(region, policy.internationalPaidEnabled)) {
+        if (shouldUseRazorpayForRegion(region, policy)) {
             return NextResponse.json(
                 { error: "Please complete payment via Razorpay checkout to unlock Memory Vault." },
                 { status: 402, headers: NO_STORE_HEADERS },

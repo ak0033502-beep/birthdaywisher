@@ -1,6 +1,7 @@
 import crypto from "crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+    computeRazorpaySettlementFromEntity,
     getRazorpayCredentials,
     getRazorpayKeyMode,
     isRazorpayConfigured,
@@ -193,5 +194,22 @@ describe("Razorpay HMAC-SHA256 Security & Key Mode Detection", () => {
                 webhookSecret: whSecret,
             }),
         ).toBe(false);
+    });
+
+    it("computes exact bank settlement profit (₹49.00 - ₹1.16 fee/GST = ₹47.84 net profit)", () => {
+        const res = computeRazorpaySettlementFromEntity({
+            amount: 4900,
+            currency: "INR",
+            fee: 116,
+            tax: 18,
+            method: "upi",
+        });
+        expect(res).toEqual({
+            method: "upi",
+            grossInr: 49,
+            totalFeeInr: 1.16,
+            gstTaxInr: 0.18,
+            netProfitInr: 47.84,
+        });
     });
 });

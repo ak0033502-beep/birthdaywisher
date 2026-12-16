@@ -75,9 +75,15 @@ async function setupDb() {
         const probe = await sql`
             SELECT to_regclass('public.vault_claims') AS vc,
                    to_regclass('public.wish_analytics') AS wa,
-                   to_regclass('public.vault_orders') AS vo
+                   to_regclass('public.vault_orders') AS vo,
+                   EXISTS (
+                       SELECT 1 FROM information_schema.columns
+                       WHERE table_schema = 'public'
+                         AND table_name = 'vault_orders'
+                         AND column_name = 'net_profit_inr'
+                   ) AS vo_net
         `;
-        if (probe.rows[0]?.vc && probe.rows[0]?.wa && probe.rows[0]?.vo) return;
+        if (probe.rows[0]?.vc && probe.rows[0]?.wa && probe.rows[0]?.vo && probe.rows[0]?.vo_net) return;
 
         await sql`
             CREATE TABLE IF NOT EXISTS wishes (
@@ -153,6 +159,10 @@ async function setupDb() {
                 paid_at TIMESTAMP WITH TIME ZONE DEFAULT NULL
             );
         `;
+        await sql`ALTER TABLE vault_orders ADD COLUMN IF NOT EXISTS gross_inr NUMERIC(10, 2) DEFAULT NULL;`;
+        await sql`ALTER TABLE vault_orders ADD COLUMN IF NOT EXISTS gateway_fee_inr NUMERIC(10, 2) DEFAULT NULL;`;
+        await sql`ALTER TABLE vault_orders ADD COLUMN IF NOT EXISTS gateway_tax_inr NUMERIC(10, 2) DEFAULT NULL;`;
+        await sql`ALTER TABLE vault_orders ADD COLUMN IF NOT EXISTS net_profit_inr NUMERIC(10, 2) DEFAULT NULL;`;
         await sql`CREATE INDEX IF NOT EXISTS vault_orders_wish_idx ON vault_orders (wish_id);`;
         await sql`CREATE INDEX IF NOT EXISTS vault_orders_status_idx ON vault_orders (status, is_test, paid_at DESC);`;
     }
@@ -1079,6 +1089,12 @@ export async function fulfillPaidVaultOrder(input: {
     orderId: string;
     paymentId: string;
     paymentMethod?: string | null;
+    settlement?: {
+        grossInr: number;
+        totalFeeInr: number;
+        gstTaxInr: number;
+        netProfitInr: number;
+    } | null;
 }): Promise<({ status: "paid" | "already_paid" } & VaultStatusResult) | { status: "order_not_found" }> {
     await ensureDb();
     const order = await getVaultOrderByOrderId(input.orderId);
@@ -1086,7 +1102,22 @@ export async function fulfillPaidVaultOrder(input: {
         return { status: "order_not_found" };
     }
 
+    const grossInr = input.settlement ? input.settlement.grossInr : null;
+    const feeInr = input.settlement ? input.settlement.totalFeeInr : null;
+    const taxInr = input.settlement ? input.settlement.gstTaxInr : null;
+    const netInr = input.settlement ? input.settlement.netProfitInr : null;
+
     if (order.status === "paid") {
+        if (input.settlement) {
+            await sql`
+                UPDATE vault_orders
+                SET gross_inr = COALESCE(gross_inr, ${grossInr}),
+                    gateway_fee_inr = COALESCE(gateway_fee_inr, ${feeInr}),
+                    gateway_tax_inr = COALESCE(gateway_tax_inr, ${taxInr}),
+                    net_profit_inr = COALESCE(net_profit_inr, ${netInr})
+                WHERE order_id = ${input.orderId}
+            `;
+        }
         const st = await getVaultStatus(order.wishId);
         return { status: "already_paid", ...st };
     }
@@ -1100,6 +1131,10 @@ export async function fulfillPaidVaultOrder(input: {
         SET status = 'paid',
             payment_id = ${input.paymentId},
             payment_method = COALESCE(${methodClean}, payment_method),
+            gross_inr = COALESCE(${grossInr}, gross_inr),
+            gateway_fee_inr = COALESCE(${feeInr}, gateway_fee_inr),
+            gateway_tax_inr = COALESCE(${taxInr}, gateway_tax_inr),
+            net_profit_inr = COALESCE(${netInr}, net_profit_inr),
             paid_at = NOW()
         WHERE order_id = ${input.orderId} AND status <> 'paid'
         RETURNING wish_id, plan, region, country, currency, amount_display, surface, who, is_test

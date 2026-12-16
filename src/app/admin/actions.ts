@@ -3,10 +3,16 @@
 import { revalidatePath } from "next/cache";
 import { sql } from "@vercel/postgres";
 import { isSameOriginAdmin } from "@/lib/adminAuth";
-import { cleanupExpiredWishes, cleanupOrphanCloudinaryMedia, deleteWishNow } from "@/lib/db";
+import { cleanupExpiredWishes, cleanupOrphanCloudinaryMedia, deleteWishNow, fulfillPaidVaultOrder } from "@/lib/db";
 import { kvSet, rollupAndPrune } from "@/lib/analytics";
 import { submitAllToIndexNow } from "@/lib/indexNow";
-import { setInternationalPaidEnabled } from "@/lib/razorpay";
+import {
+    fetchRazorpayPaymentSettlement,
+    isRazorpayConfigured,
+    reconcileRazorpayOrderPayment,
+    setInternationalPaidEnabled,
+    updateVaultCheckoutPolicy,
+} from "@/lib/razorpay";
 
 export type ActionResult = { ok: boolean; msg: string };
 
@@ -14,6 +20,78 @@ export async function toggleInternationalVaultAction(form: FormData): Promise<vo
     if (!(await isSameOriginAdmin())) return;
     const enable = String(form.get("enable")) === "1";
     await setInternationalPaidEnabled(enable);
+    revalidatePath("/admin");
+}
+
+export async function toggleIndiaVaultAction(form: FormData): Promise<void> {
+    if (!(await isSameOriginAdmin())) return;
+    const enable = String(form.get("enable")) === "1";
+    await updateVaultCheckoutPolicy({ indiaPaidEnabled: enable });
+    revalidatePath("/admin");
+}
+
+export async function toggleVaultOrderModeAction(form: FormData): Promise<void> {
+    if (!(await isSameOriginAdmin())) return;
+    const orderId = String(form.get("orderId") || "").trim();
+    const makeTest = String(form.get("makeTest")) === "1";
+    if (!/^order_[A-Za-z0-9]+$/.test(orderId)) return;
+    await sql`UPDATE vault_orders SET is_test = ${makeTest} WHERE order_id = ${orderId}`;
+    revalidatePath("/admin");
+}
+
+export async function reconcilePendingVaultOrdersAction(): Promise<void> {
+    if (!(await isSameOriginAdmin()) || !isRazorpayConfigured()) return;
+    const { rows } = await sql`
+        SELECT order_id, amount_subunits
+        FROM vault_orders
+        WHERE status = 'created'
+          AND created_at >= NOW() - INTERVAL '7 days'
+        ORDER BY id DESC
+        LIMIT 25
+    `;
+    for (const r of rows) {
+        const orderId = String(r.order_id || "");
+        const expected = Number(r.amount_subunits || 0);
+        if (!orderId || expected <= 0) continue;
+        const check = await reconcileRazorpayOrderPayment(orderId, expected);
+        if (check.paid) {
+            await fulfillPaidVaultOrder({
+                orderId,
+                paymentId: check.paymentId,
+                paymentMethod: check.method,
+                settlement: check.settlement,
+            });
+        }
+    }
+
+    // Also sync exact Razorpay fee, GST, and net bank profit for any paid rows missing exact settlement figures
+    const missingNet = await sql`
+        SELECT order_id, payment_id
+        FROM vault_orders
+        WHERE status = 'paid'
+          AND payment_id IS NOT NULL
+          AND net_profit_inr IS NULL
+        ORDER BY id DESC
+        LIMIT 30
+    `;
+    for (const r of missingNet.rows) {
+        const pid = String(r.payment_id || "");
+        const oid = String(r.order_id || "");
+        if (!pid || !oid) continue;
+        const settlement = await fetchRazorpayPaymentSettlement(pid);
+        if (settlement) {
+            await sql`
+                UPDATE vault_orders
+                SET gross_inr = ${settlement.grossInr},
+                    gateway_fee_inr = ${settlement.totalFeeInr},
+                    gateway_tax_inr = ${settlement.gstTaxInr},
+                    net_profit_inr = ${settlement.netProfitInr},
+                    payment_method = COALESCE(payment_method, ${settlement.method})
+                WHERE order_id = ${oid}
+            `;
+        }
+    }
+
     revalidatePath("/admin");
 }
 

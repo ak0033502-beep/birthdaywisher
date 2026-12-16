@@ -895,7 +895,9 @@ export async function getVaultAdminStats(periodArg: AdminPeriodArg) {
                     COUNT(*) FILTER (WHERE is_test = FALSE)::int AS live_orders_created,
                     COALESCE(SUM(amount_display) FILTER (WHERE status = 'paid' AND is_test = FALSE AND currency = 'INR'), 0) AS live_inr,
                     COALESCE(SUM(amount_display) FILTER (WHERE status = 'paid' AND is_test = FALSE AND currency = 'USD'), 0) AS live_usd,
-                    COALESCE(SUM(amount_display) FILTER (WHERE status = 'paid' AND is_test = FALSE AND currency = 'GBP'), 0) AS live_gbp
+                    COALESCE(SUM(amount_display) FILTER (WHERE status = 'paid' AND is_test = FALSE AND currency = 'GBP'), 0) AS live_gbp,
+                    COALESCE(SUM(COALESCE(net_profit_inr, ROUND(amount_display * 0.9764, 2))) FILTER (WHERE status = 'paid' AND is_test = FALSE), 0) AS live_net_profit_inr,
+                    COALESCE(SUM(COALESCE(gateway_fee_inr, ROUND(amount_display * 0.0236, 2))) FILTER (WHERE status = 'paid' AND is_test = FALSE), 0) AS live_fee_inr
                 FROM vault_orders
             `,
             { rows: [] as Row[] } as never,
@@ -908,7 +910,8 @@ export async function getVaultAdminStats(periodArg: AdminPeriodArg) {
                     COUNT(*) FILTER (WHERE is_test = FALSE)::int AS period_orders_created,
                     COALESCE(SUM(amount_display) FILTER (WHERE status = 'paid' AND is_test = FALSE AND currency = 'INR'), 0) AS period_inr,
                     COALESCE(SUM(amount_display) FILTER (WHERE status = 'paid' AND is_test = FALSE AND currency = 'USD'), 0) AS period_usd,
-                    COALESCE(SUM(amount_display) FILTER (WHERE status = 'paid' AND is_test = FALSE AND currency = 'GBP'), 0) AS period_gbp
+                    COALESCE(SUM(amount_display) FILTER (WHERE status = 'paid' AND is_test = FALSE AND currency = 'GBP'), 0) AS period_gbp,
+                    COALESCE(SUM(COALESCE(net_profit_inr, ROUND(amount_display * 0.9764, 2))) FILTER (WHERE status = 'paid' AND is_test = FALSE), 0) AS period_net_profit_inr
                 FROM vault_orders
                 WHERE COALESCE(paid_at, created_at) >= ${p.startIso}::timestamptz
                   AND COALESCE(paid_at, created_at) < ${p.endIso}::timestamptz
@@ -981,6 +984,7 @@ export async function getVaultAdminStats(periodArg: AdminPeriodArg) {
     const claimed = Math.min(VAULT_FREE_LIMIT, num(t.claimed));
     return {
         razorpayMode,
+        indiaPaidEnabled: vaultPolicy.indiaPaidEnabled,
         internationalPaidEnabled: vaultPolicy.internationalPaidEnabled,
         totalSpots: VAULT_FREE_LIMIT,
         claimed,
@@ -995,9 +999,12 @@ export async function getVaultAdminStats(periodArg: AdminPeriodArg) {
         liveInrRevenue: Number(pt.live_inr || 0),
         liveUsdRevenue: Number(pt.live_usd || 0),
         liveGbpRevenue: Number(pt.live_gbp || 0),
+        liveNetProfitInr: Number(pt.live_net_profit_inr || 0),
+        liveFeeInr: Number(pt.live_fee_inr || 0),
         periodInrRevenue: Number(pp.period_inr || 0),
         periodUsdRevenue: Number(pp.period_usd || 0),
         periodGbpRevenue: Number(pp.period_gbp || 0),
+        periodNetProfitInr: Number(pp.period_net_profit_inr || 0),
         inrValue: Number(t.inr_val || 0),
         usdValue: Number(t.usd_val || 0),
         gbpValue: Number(t.gbp_val || 0),
@@ -1031,6 +1038,813 @@ export async function getVaultAdminStats(periodArg: AdminPeriodArg) {
             surface: str(r.surface),
             who: str(r.who),
             isFreeSpot: r.is_free_spot !== false,
+            spot: num(r.spot_number),
+            keepUntil: str(r.keep_until),
+            createdAt: str(r.created_at),
+            stillActive: Boolean(r.still_active),
+        })),
+    };
+}
+
+/* ======================= 10B. Dedicated Memory Vault Command Center ======================= */
+
+export interface VaultSurfaceRoiRow {
+    surface: string;
+    label: string;
+    who: "Creator" | "Recipient";
+    views: number;
+    checkouts: number;
+    paidOrders: number;
+    freeClaims: number;
+    totalUnlocks: number;
+    viewToUnlockRate: number;
+    modalToPaidRate: number;
+    inrRevenue: number;
+    usdRevenue: number;
+    gbpRevenue: number;
+    netProfitInr: number;
+    feeInr: number;
+}
+
+export interface VaultOrderLedgerRow {
+    orderId: string;
+    paymentId: string;
+    wishId: string;
+    plan: string;
+    region: string;
+    country: string;
+    currency: string;
+    amount: number;
+    grossInr: number;
+    feeInr: number;
+    taxInr: number;
+    netProfitInr: number;
+    exactFromGateway: boolean;
+    surface: string;
+    who: string;
+    status: "paid" | "created" | "failed";
+    isTest: boolean;
+    method: string;
+    createdAt: string;
+    paidAt: string;
+    keepUntil: string;
+    daysLeft: number;
+    stillActive: boolean;
+}
+
+export interface VaultActiveKeepsakeRow {
+    wishId: string;
+    slug: string;
+    source: "paid_live" | "paid_test" | "free_spot";
+    spotNumber: number;
+    plan: string;
+    currency: string;
+    amount: number;
+    views: number;
+    opened: boolean;
+    createdAt: string;
+    keepUntil: string;
+    daysLeft: number;
+}
+
+export async function getVaultCommandCenterStats(periodArg: AdminPeriodArg) {
+    const p = resolveAdminPeriod(periodArg);
+    await ensureDb().catch(() => {});
+    await ensureAnalytics().catch(() => {});
+
+    const razorpayMode = getRazorpayKeyMode();
+    const policy = await getVaultCheckoutPolicy();
+
+    // FX reference for combined INR revenue summary (Razorpay settles USD/GBP in INR minus ~2.36–3.5% fee)
+    const USD_TO_INR = 85;
+    const GBP_TO_INR = 108;
+    const NET_PAYOUT_FACTOR = 0.9764; // ~2% Razorpay fee + 18% GST on fee => 97.64% net bank payout (₹49 -> ₹47.84)
+
+    const [
+        orderAgg,
+        periodAgg,
+        prevPeriodAgg,
+        freeAgg,
+        evAgg,
+        seriesRows,
+        surfaceViewsRows,
+        surfaceOrdersRows,
+        surfaceClaimsRows,
+        methodRows,
+        countryRows,
+        hourRows,
+        keepsakeStatsRow,
+        allOrderRows,
+        activeKeepsakeRows,
+        freeClaimRows,
+    ] = await Promise.all([
+        safe(
+            () => sql`
+                SELECT
+                    COUNT(*) FILTER (WHERE status = 'paid' AND is_test = FALSE)::int AS live_paid,
+                    COUNT(*) FILTER (WHERE status = 'paid' AND is_test = TRUE)::int AS test_paid,
+                    COUNT(*) FILTER (WHERE status = 'created' AND is_test = FALSE)::int AS unpaid_modals,
+                    COUNT(*) FILTER (WHERE status = 'created' AND is_test = FALSE AND created_at >= NOW() - INTERVAL '7 days')::int AS unpaid_recent_7d,
+                    COUNT(*) FILTER (WHERE status = 'paid' AND is_test = FALSE AND plan = '1y')::int AS live_1y,
+                    COUNT(*) FILTER (WHERE status = 'paid' AND is_test = FALSE AND plan = '30d')::int AS live_30d,
+                    COALESCE(SUM(amount_display) FILTER (WHERE status = 'paid' AND is_test = FALSE AND currency = 'INR'), 0) AS live_inr,
+                    COALESCE(SUM(amount_display) FILTER (WHERE status = 'paid' AND is_test = FALSE AND currency = 'USD'), 0) AS live_usd,
+                    COALESCE(SUM(amount_display) FILTER (WHERE status = 'paid' AND is_test = FALSE AND currency = 'GBP'), 0) AS live_gbp,
+                    COALESCE(SUM(COALESCE(gross_inr, CASE WHEN currency = 'INR' THEN amount_display WHEN currency = 'GBP' THEN amount_display * 108 ELSE amount_display * 85 END)) FILTER (WHERE status = 'paid' AND is_test = FALSE), 0) AS live_gross_inr,
+                    COALESCE(SUM(COALESCE(gateway_fee_inr, ROUND((CASE WHEN currency = 'INR' THEN amount_display WHEN currency = 'GBP' THEN amount_display * 108 ELSE amount_display * 85 END) * 0.0236, 2))) FILTER (WHERE status = 'paid' AND is_test = FALSE), 0) AS live_fee_inr,
+                    COALESCE(SUM(COALESCE(gateway_tax_inr, ROUND((CASE WHEN currency = 'INR' THEN amount_display WHEN currency = 'GBP' THEN amount_display * 108 ELSE amount_display * 85 END) * 0.0036, 2))) FILTER (WHERE status = 'paid' AND is_test = FALSE), 0) AS live_tax_inr,
+                    COALESCE(SUM(COALESCE(net_profit_inr, ROUND((CASE WHEN currency = 'INR' THEN amount_display WHEN currency = 'GBP' THEN amount_display * 108 ELSE amount_display * 85 END) * 0.9764, 2))) FILTER (WHERE status = 'paid' AND is_test = FALSE), 0) AS live_net_profit_inr,
+                    COUNT(*) FILTER (
+                        WHERE status = 'paid' AND is_test = FALSE
+                          AND (COALESCE(paid_at, created_at) AT TIME ZONE 'Asia/Kolkata')::date = (NOW() AT TIME ZONE 'Asia/Kolkata')::date
+                    )::int AS today_paid,
+                    COALESCE(SUM(amount_display) FILTER (
+                        WHERE status = 'paid' AND is_test = FALSE AND currency = 'INR'
+                          AND (COALESCE(paid_at, created_at) AT TIME ZONE 'Asia/Kolkata')::date = (NOW() AT TIME ZONE 'Asia/Kolkata')::date
+                    ), 0) AS today_inr,
+                    COALESCE(SUM(COALESCE(net_profit_inr, ROUND((CASE WHEN currency = 'INR' THEN amount_display WHEN currency = 'GBP' THEN amount_display * 108 ELSE amount_display * 85 END) * 0.9764, 2))) FILTER (
+                        WHERE status = 'paid' AND is_test = FALSE
+                          AND (COALESCE(paid_at, created_at) AT TIME ZONE 'Asia/Kolkata')::date = (NOW() AT TIME ZONE 'Asia/Kolkata')::date
+                    ), 0) AS today_net_profit_inr
+                FROM vault_orders
+            `,
+            { rows: [] as Row[] } as never,
+            "vcc.orderAgg",
+        ),
+        safe(
+            () => sql`
+                SELECT
+                    COUNT(*) FILTER (WHERE status = 'paid' AND is_test = FALSE)::int AS paid,
+                    COUNT(*) FILTER (WHERE is_test = FALSE)::int AS orders_created,
+                    COUNT(*) FILTER (WHERE status = 'created' AND is_test = FALSE)::int AS unpaid,
+                    COALESCE(SUM(amount_display) FILTER (WHERE status = 'paid' AND is_test = FALSE AND currency = 'INR'), 0) AS inr,
+                    COALESCE(SUM(amount_display) FILTER (WHERE status = 'paid' AND is_test = FALSE AND currency = 'USD'), 0) AS usd,
+                    COALESCE(SUM(amount_display) FILTER (WHERE status = 'paid' AND is_test = FALSE AND currency = 'GBP'), 0) AS gbp,
+                    COALESCE(SUM(COALESCE(gross_inr, CASE WHEN currency = 'INR' THEN amount_display WHEN currency = 'GBP' THEN amount_display * 108 ELSE amount_display * 85 END)) FILTER (WHERE status = 'paid' AND is_test = FALSE), 0) AS gross_inr,
+                    COALESCE(SUM(COALESCE(gateway_fee_inr, ROUND((CASE WHEN currency = 'INR' THEN amount_display WHEN currency = 'GBP' THEN amount_display * 108 ELSE amount_display * 85 END) * 0.0236, 2))) FILTER (WHERE status = 'paid' AND is_test = FALSE), 0) AS fee_inr,
+                    COALESCE(SUM(COALESCE(gateway_tax_inr, ROUND((CASE WHEN currency = 'INR' THEN amount_display WHEN currency = 'GBP' THEN amount_display * 108 ELSE amount_display * 85 END) * 0.0036, 2))) FILTER (WHERE status = 'paid' AND is_test = FALSE), 0) AS tax_inr,
+                    COALESCE(SUM(COALESCE(net_profit_inr, ROUND((CASE WHEN currency = 'INR' THEN amount_display WHEN currency = 'GBP' THEN amount_display * 108 ELSE amount_display * 85 END) * 0.9764, 2))) FILTER (WHERE status = 'paid' AND is_test = FALSE), 0) AS net_profit_inr
+                FROM vault_orders
+                WHERE COALESCE(paid_at, created_at) >= ${p.startIso}::timestamptz
+                  AND COALESCE(paid_at, created_at) < ${p.endIso}::timestamptz
+            `,
+            { rows: [] as Row[] } as never,
+            "vcc.periodAgg",
+        ),
+        safe(
+            () => sql`
+                SELECT
+                    COUNT(*) FILTER (WHERE status = 'paid' AND is_test = FALSE)::int AS paid,
+                    COALESCE(SUM(amount_display) FILTER (WHERE status = 'paid' AND is_test = FALSE AND currency = 'INR'), 0) AS inr,
+                    COALESCE(SUM(COALESCE(net_profit_inr, ROUND((CASE WHEN currency = 'INR' THEN amount_display WHEN currency = 'GBP' THEN amount_display * 108 ELSE amount_display * 85 END) * 0.9764, 2))) FILTER (WHERE status = 'paid' AND is_test = FALSE), 0) AS net_profit_inr
+                FROM vault_orders
+                WHERE COALESCE(paid_at, created_at) >= ${p.prevStartIso}::timestamptz
+                  AND COALESCE(paid_at, created_at) < ${p.prevEndIso}::timestamptz
+            `,
+            { rows: [] as Row[] } as never,
+            "vcc.prevPeriodAgg",
+        ),
+        safe(
+            () => sql`
+                SELECT
+                    COUNT(*) FILTER (WHERE is_free_spot = TRUE)::int AS free_claimed,
+                    COUNT(*) FILTER (WHERE is_free_spot = TRUE AND created_at >= ${p.startIso}::timestamptz AND created_at < ${p.endIso}::timestamptz)::int AS period_free,
+                    COUNT(*) FILTER (WHERE plan = '1y')::int AS total_1y,
+                    COUNT(*) FILTER (WHERE plan = '30d')::int AS total_30d,
+                    COALESCE(SUM(listed_price) FILTER (WHERE is_free_spot = TRUE AND currency = 'INR'), 0) AS free_inr_val,
+                    COALESCE(SUM(listed_price) FILTER (WHERE is_free_spot = TRUE AND currency = 'USD'), 0) AS free_usd_val,
+                    COALESCE(SUM(listed_price) FILTER (WHERE is_free_spot = TRUE AND currency = 'GBP'), 0) AS free_gbp_val
+                FROM vault_claims
+            `,
+            { rows: [] as Row[] } as never,
+            "vcc.freeAgg",
+        ),
+        safe(
+            () => sql`
+                SELECT
+                    COUNT(DISTINCT sid) FILTER (WHERE name = 'vault_view')::int AS views,
+                    COUNT(*) FILTER (WHERE name = 'vault_checkout_open')::int AS checkouts,
+                    COUNT(*) FILTER (WHERE name = 'vault_checkout_dismiss')::int AS dismissals,
+                    COUNT(*) FILTER (WHERE name = 'vault_post200_click')::int AS post200
+                FROM site_events
+                WHERE ts >= ${p.startIso}::timestamptz AND ts < ${p.endIso}::timestamptz
+                  AND name IN ('vault_view', 'vault_checkout_open', 'vault_checkout_dismiss', 'vault_post200_click')
+            `,
+            { rows: [] as Row[] } as never,
+            "vcc.evAgg",
+        ),
+        p.isSingleDay
+            ? safe(
+                  () => sql`
+                      WITH hrs AS (SELECT generate_series(0, 23) AS hr),
+                      ev AS (
+                          SELECT EXTRACT(HOUR FROM (ts AT TIME ZONE 'Asia/Kolkata'))::int AS hr,
+                                 COUNT(DISTINCT sid) FILTER (WHERE name = 'vault_view')::int AS views,
+                                 COUNT(*) FILTER (WHERE name = 'vault_checkout_open')::int AS checkouts
+                          FROM site_events
+                          WHERE name IN ('vault_view', 'vault_checkout_open')
+                            AND ts >= ${p.startIso}::timestamptz AND ts < ${p.endIso}::timestamptz
+                          GROUP BY 1
+                      ),
+                      vo AS (
+                          SELECT EXTRACT(HOUR FROM (COALESCE(paid_at, created_at) AT TIME ZONE 'Asia/Kolkata'))::int AS hr,
+                                 COUNT(*) FILTER (WHERE is_test = FALSE)::int AS ord_created,
+                                 COUNT(*) FILTER (WHERE status = 'paid' AND is_test = FALSE)::int AS paid,
+                                 COALESCE(SUM(COALESCE(net_profit_inr, ROUND(amount_display * 0.9764, 2))) FILTER (WHERE status = 'paid' AND is_test = FALSE), 0) AS net_inr,
+                                 COALESCE(SUM(amount_display) FILTER (WHERE status = 'paid' AND is_test = FALSE AND currency = 'INR'), 0) AS inr
+                          FROM vault_orders
+                          WHERE COALESCE(paid_at, created_at) >= ${p.startIso}::timestamptz
+                            AND COALESCE(paid_at, created_at) < ${p.endIso}::timestamptz
+                          GROUP BY 1
+                      ),
+                      vc AS (
+                          SELECT EXTRACT(HOUR FROM (created_at AT TIME ZONE 'Asia/Kolkata'))::int AS hr,
+                                 COUNT(*) FILTER (WHERE is_free_spot = TRUE)::int AS free_claims
+                          FROM vault_claims
+                          WHERE created_at >= ${p.startIso}::timestamptz AND created_at < ${p.endIso}::timestamptz
+                          GROUP BY 1
+                      )
+                      SELECT hrs.hr AS bucket,
+                             COALESCE(ev.views, 0) AS views,
+                             GREATEST(COALESCE(ev.checkouts, 0), COALESCE(vo.ord_created, 0)) AS checkouts,
+                             COALESCE(vo.paid, 0) + COALESCE(vc.free_claims, 0) AS unlocks,
+                             COALESCE(vo.paid, 0) AS paid,
+                             ROUND(COALESCE(vo.inr, 0), 2)::float AS inr,
+                             ROUND(COALESCE(vo.net_inr, 0), 2)::float AS net_inr
+                      FROM hrs
+                      LEFT JOIN ev ON ev.hr = hrs.hr
+                      LEFT JOIN vo ON vo.hr = hrs.hr
+                      LEFT JOIN vc ON vc.hr = hrs.hr
+                      ORDER BY hrs.hr
+                  `,
+                  { rows: [] as Row[] } as never,
+                  "vcc.seriesHourly",
+              )
+            : safe(
+                  () => sql`
+                      WITH d AS (
+                          SELECT generate_series(${p.startDay}::date, ${p.endDay}::date, '1 day')::date AS day
+                      ),
+                      ev AS (
+                          SELECT (ts AT TIME ZONE 'Asia/Kolkata')::date AS day,
+                                 COUNT(DISTINCT sid) FILTER (WHERE name = 'vault_view')::int AS views,
+                                 COUNT(*) FILTER (WHERE name = 'vault_checkout_open')::int AS checkouts
+                          FROM site_events
+                          WHERE name IN ('vault_view', 'vault_checkout_open')
+                            AND ts >= ${p.startIso}::timestamptz AND ts < ${p.endIso}::timestamptz
+                          GROUP BY 1
+                      ),
+                      vo AS (
+                          SELECT (COALESCE(paid_at, created_at) AT TIME ZONE 'Asia/Kolkata')::date AS day,
+                                 COUNT(*) FILTER (WHERE is_test = FALSE)::int AS ord_created,
+                                 COUNT(*) FILTER (WHERE status = 'paid' AND is_test = FALSE)::int AS paid,
+                                 COALESCE(SUM(COALESCE(net_profit_inr, ROUND(amount_display * 0.9764, 2))) FILTER (WHERE status = 'paid' AND is_test = FALSE), 0) AS net_inr,
+                                 COALESCE(SUM(amount_display) FILTER (WHERE status = 'paid' AND is_test = FALSE AND currency = 'INR'), 0) AS inr
+                          FROM vault_orders
+                          WHERE COALESCE(paid_at, created_at) >= ${p.startIso}::timestamptz
+                            AND COALESCE(paid_at, created_at) < ${p.endIso}::timestamptz
+                          GROUP BY 1
+                      ),
+                      vc AS (
+                          SELECT (created_at AT TIME ZONE 'Asia/Kolkata')::date AS day,
+                                 COUNT(*) FILTER (WHERE is_free_spot = TRUE)::int AS free_claims
+                          FROM vault_claims
+                          WHERE created_at >= ${p.startIso}::timestamptz AND created_at < ${p.endIso}::timestamptz
+                          GROUP BY 1
+                      )
+                      SELECT to_char(d.day, 'YYYY-MM-DD') AS day,
+                             COALESCE(ev.views, 0) AS views,
+                             GREATEST(COALESCE(ev.checkouts, 0), COALESCE(vo.ord_created, 0)) AS checkouts,
+                             COALESCE(vo.paid, 0) + COALESCE(vc.free_claims, 0) AS unlocks,
+                             COALESCE(vo.paid, 0) AS paid,
+                             ROUND(COALESCE(vo.inr, 0), 2)::float AS inr,
+                             ROUND(COALESCE(vo.net_inr, 0), 2)::float AS net_inr
+                      FROM d
+                      LEFT JOIN ev ON ev.day = d.day
+                      LEFT JOIN vo ON vo.day = d.day
+                      LEFT JOIN vc ON vc.day = d.day
+                      ORDER BY d.day
+                  `,
+                  { rows: [] as Row[] } as never,
+                  "vcc.seriesDaily",
+              ),
+        safe(
+            () => sql`
+                SELECT COALESCE(props->>'surface', 'finish') AS surface,
+                       COUNT(DISTINCT sid) FILTER (WHERE name = 'vault_view')::int AS views,
+                       COUNT(*) FILTER (WHERE name = 'vault_checkout_open')::int AS checkouts
+                FROM site_events
+                WHERE name IN ('vault_view', 'vault_checkout_open')
+                  AND ts >= ${p.startIso}::timestamptz AND ts < ${p.endIso}::timestamptz
+                GROUP BY 1
+            `,
+            { rows: [] as Row[] } as never,
+            "vcc.surfaceViews",
+        ),
+        safe(
+            () => sql`
+                SELECT surface,
+                       COUNT(*) FILTER (WHERE is_test = FALSE)::int AS ord_created,
+                       COUNT(*) FILTER (WHERE status = 'paid' AND is_test = FALSE)::int AS paid,
+                       COALESCE(SUM(amount_display) FILTER (WHERE status = 'paid' AND is_test = FALSE AND currency = 'INR'), 0) AS inr,
+                       COALESCE(SUM(amount_display) FILTER (WHERE status = 'paid' AND is_test = FALSE AND currency = 'USD'), 0) AS usd,
+                       COALESCE(SUM(amount_display) FILTER (WHERE status = 'paid' AND is_test = FALSE AND currency = 'GBP'), 0) AS gbp,
+                       COALESCE(SUM(COALESCE(net_profit_inr, ROUND((CASE WHEN currency = 'INR' THEN amount_display WHEN currency = 'GBP' THEN amount_display * 108 ELSE amount_display * 85 END) * 0.9764, 2))) FILTER (WHERE status = 'paid' AND is_test = FALSE), 0) AS net_inr,
+                       COALESCE(SUM(COALESCE(gateway_fee_inr, ROUND((CASE WHEN currency = 'INR' THEN amount_display WHEN currency = 'GBP' THEN amount_display * 108 ELSE amount_display * 85 END) * 0.0236, 2))) FILTER (WHERE status = 'paid' AND is_test = FALSE), 0) AS fee_inr
+                FROM vault_orders
+                WHERE COALESCE(paid_at, created_at) >= ${p.startIso}::timestamptz
+                  AND COALESCE(paid_at, created_at) < ${p.endIso}::timestamptz
+                GROUP BY 1
+            `,
+            { rows: [] as Row[] } as never,
+            "vcc.surfaceOrders",
+        ),
+        safe(
+            () => sql`
+                SELECT surface, COUNT(*)::int AS free_claims
+                FROM vault_claims
+                WHERE is_free_spot = TRUE
+                  AND created_at >= ${p.startIso}::timestamptz AND created_at < ${p.endIso}::timestamptz
+                GROUP BY 1
+            `,
+            { rows: [] as Row[] } as never,
+            "vcc.surfaceClaims",
+        ),
+        safe(
+            () => sql`
+                SELECT UPPER(COALESCE(payment_method, 'razorpay')) AS key, COUNT(*)::int AS n
+                FROM vault_orders
+                WHERE status = 'paid' AND is_test = FALSE
+                GROUP BY 1
+                ORDER BY 2 DESC
+            `,
+            { rows: [] as Row[] } as never,
+            "vcc.methods",
+        ),
+        safe(
+            () => sql`
+                WITH combined AS (
+                    SELECT UPPER(COALESCE(NULLIF(country, ''), region)) AS c, currency
+                    FROM vault_orders
+                    WHERE status = 'paid' AND is_test = FALSE
+                    UNION ALL
+                    SELECT UPPER(COALESCE(NULLIF(country, ''), region)) AS c, currency
+                    FROM vault_claims
+                    WHERE is_free_spot = TRUE
+                )
+                SELECT c || ' (' || currency || ')' AS key, COUNT(*)::int AS n
+                FROM combined
+                WHERE c <> '' AND c <> 'PK'
+                GROUP BY 1
+                ORDER BY 2 DESC
+                LIMIT 12
+            `,
+            { rows: [] as Row[] } as never,
+            "vcc.countries",
+        ),
+        safe(
+            () => sql`
+                WITH unlocked AS (
+                    SELECT COALESCE(paid_at, created_at) AS ts FROM vault_orders WHERE status = 'paid' AND is_test = FALSE
+                    UNION ALL
+                    SELECT created_at AS ts FROM vault_claims WHERE is_free_spot = TRUE
+                )
+                SELECT EXTRACT(HOUR FROM (ts AT TIME ZONE 'Asia/Kolkata'))::int AS hr, COUNT(*)::int AS n
+                FROM unlocked
+                GROUP BY 1
+                ORDER BY 2 DESC
+                LIMIT 8
+            `,
+            { rows: [] as Row[] } as never,
+            "vcc.hours",
+        ),
+        safe(
+            () => sql`
+                SELECT
+                    COUNT(*) FILTER (WHERE keep_until IS NOT NULL AND keep_until > NOW())::int AS active_vault,
+                    COUNT(*) FILTER (WHERE keep_until IS NOT NULL AND keep_until > NOW() AND vault_plan = '1y')::int AS active_1y,
+                    COUNT(*) FILTER (WHERE keep_until IS NOT NULL AND keep_until > NOW() AND COALESCE(vault_plan, '30d') <> '1y')::int AS active_30d,
+                    COUNT(*) FILTER (WHERE keep_until IS NOT NULL AND keep_until > NOW() AND keep_until <= NOW() + INTERVAL '7 days')::int AS expiring_7d,
+                    COALESCE(AVG(view_count) FILTER (WHERE keep_until IS NOT NULL AND keep_until > NOW()), 0)::float AS vault_avg_views,
+                    COALESCE(AVG(view_count) FILTER (WHERE opened_at IS NOT NULL AND (keep_until IS NULL OR keep_until <= NOW())), 0)::float AS normal_avg_views
+                FROM wishes
+            `,
+            { rows: [] as Row[] } as never,
+            "vcc.keepsakeStats",
+        ),
+        safe(
+            () => sql`
+                SELECT vo.order_id, vo.payment_id, vo.wish_id, vo.plan, vo.region,
+                       CASE WHEN UPPER(COALESCE(vo.country, '')) = 'PK' THEN '' ELSE COALESCE(vo.country, '') END AS country,
+                       vo.currency, vo.amount_display, vo.gross_inr, vo.gateway_fee_inr, vo.gateway_tax_inr, vo.net_profit_inr,
+                       vo.surface, vo.who, vo.status,
+                       vo.is_test, vo.payment_method, vo.keep_until, vo.created_at, vo.paid_at,
+                       (w.id IS NOT NULL) AS still_active
+                FROM vault_orders vo
+                LEFT JOIN wishes w ON w.id = vo.wish_id
+                ORDER BY vo.id DESC
+                LIMIT 40
+            `,
+            { rows: [] as Row[] } as never,
+            "vcc.allOrders",
+        ),
+        safe(
+            () => sql`
+                SELECT
+                    w.id AS wish_id,
+                    COALESCE(w.custom_slug, '') AS slug,
+                    COALESCE(w.vault_plan, vc.plan, vo.plan, '30d') AS plan,
+                    COALESCE(w.view_count, 0)::int AS views,
+                    (w.opened_at IS NOT NULL) AS opened,
+                    w.created_at,
+                    w.keep_until,
+                    vo.is_test AS vo_is_test,
+                    vo.currency AS vo_currency,
+                    vo.amount_display AS vo_amount,
+                    vc.is_free_spot AS vc_free,
+                    vc.spot_number AS vc_spot,
+                    vc.currency AS vc_currency,
+                    vc.listed_price AS vc_price
+                FROM wishes w
+                LEFT JOIN LATERAL (
+                    SELECT is_test, currency, amount_display, plan
+                    FROM vault_orders
+                    WHERE wish_id = w.id AND status = 'paid'
+                    ORDER BY paid_at DESC NULLS LAST, id DESC
+                    LIMIT 1
+                ) vo ON TRUE
+                LEFT JOIN vault_claims vc ON vc.wish_id = w.id
+                WHERE w.keep_until IS NOT NULL AND w.keep_until > NOW()
+                ORDER BY COALESCE(vo.is_test = FALSE, FALSE) DESC, w.view_count DESC, w.keep_until ASC
+                LIMIT 30
+            `,
+            { rows: [] as Row[] } as never,
+            "vcc.activeKeepsakes",
+        ),
+        safe(
+            () => sql`
+                SELECT vc.wish_id, vc.plan, vc.region,
+                       CASE WHEN UPPER(COALESCE(vc.country, '')) = 'PK' THEN '' ELSE COALESCE(vc.country, '') END AS country,
+                       vc.currency, vc.listed_price, vc.surface, vc.who,
+                       vc.spot_number, vc.keep_until, vc.created_at, (w.id IS NOT NULL) AS still_active
+                FROM vault_claims vc
+                LEFT JOIN wishes w ON w.id = vc.wish_id
+                WHERE vc.is_free_spot = TRUE
+                ORDER BY vc.created_at DESC
+                LIMIT 20
+            `,
+            { rows: [] as Row[] } as never,
+            "vcc.freeClaims",
+        ),
+    ]);
+
+    const oa = orderAgg.rows[0] || {};
+    const pa = periodAgg.rows[0] || {};
+    const ppa = prevPeriodAgg.rows[0] || {};
+    const fa = freeAgg.rows[0] || {};
+    const ea = evAgg.rows[0] || {};
+    const ks = keepsakeStatsRow.rows[0] || {};
+
+    const liveInr = Number(oa.live_inr || 0);
+    const liveUsd = Number(oa.live_usd || 0);
+    const liveGbp = Number(oa.live_gbp || 0);
+    const combinedGrossInr = Number(oa.live_gross_inr || (liveInr + liveUsd * USD_TO_INR + liveGbp * GBP_TO_INR));
+    const totalFeeInr = Math.round(Number(oa.live_fee_inr || 0) * 100) / 100;
+    const totalTaxInr = Math.round(Number(oa.live_tax_inr || 0) * 100) / 100;
+    const totalPlatformFeeExclTaxInr = Math.max(0, Math.round((totalFeeInr - totalTaxInr) * 100) / 100);
+    const exactNetProfitInr = Math.round(Number(oa.live_net_profit_inr || combinedGrossInr * NET_PAYOUT_FACTOR) * 100) / 100;
+    const profitMarginPct = combinedGrossInr > 0 ? Math.round((exactNetProfitInr / combinedGrossInr) * 10000) / 100 : 0;
+
+    const periodInr = Number(pa.inr || 0);
+    const periodUsd = Number(pa.usd || 0);
+    const periodGbp = Number(pa.gbp || 0);
+    const periodCombinedInr = Number(pa.gross_inr || (periodInr + periodUsd * USD_TO_INR + periodGbp * GBP_TO_INR));
+    const periodFeeInr = Math.round(Number(pa.fee_inr || 0) * 100) / 100;
+    const periodTaxInr = Math.round(Number(pa.tax_inr || 0) * 100) / 100;
+    const periodNetProfitInr = Math.round(Number(pa.net_profit_inr || periodCombinedInr * NET_PAYOUT_FACTOR) * 100) / 100;
+    const prevPeriodInr = Number(ppa.inr || 0);
+    const prevPeriodNetProfitInr = Math.round(Number(ppa.net_profit_inr || 0) * 100) / 100;
+    const todayNetProfitInr = Math.round(Number(oa.today_net_profit_inr || 0) * 100) / 100;
+
+    const livePaidTotal = num(oa.live_paid);
+    const testPaidTotal = num(oa.test_paid);
+    const freeClaimed = Math.min(VAULT_FREE_LIMIT, num(fa.free_claimed));
+    const spotsLeft = Math.max(0, VAULT_FREE_LIMIT - freeClaimed);
+
+    const cardViews = num(ea.views);
+    const checkoutOpens = Math.max(num(ea.checkouts), num(pa.orders_created));
+    const periodPaid = num(pa.paid);
+    const periodFree = num(fa.period_free);
+    const periodTotalUnlocks = periodPaid + periodFree;
+
+    // Build Surface ROI Matrix
+    const SURFACE_META: Array<{ key: string; label: string; who: "Creator" | "Recipient" }> = [
+        { key: "finish", label: "🎁 Wizard Finish Screen", who: "Creator" },
+        { key: "finale", label: "🎆 Recipient Grand Finale", who: "Recipient" },
+        { key: "dashboard", label: "📊 Creator Reaction Tracker", who: "Creator" },
+        { key: "game_finish", label: "🕯️ Quick Game Maker Finish", who: "Creator" },
+    ];
+    const svMap = new Map<string, { views: number; checkouts: number }>();
+    for (const r of surfaceViewsRows.rows) {
+        svMap.set(str(r.surface), { views: num(r.views), checkouts: num(r.checkouts) });
+    }
+    const soMap = new Map<string, { ordCreated: number; paid: number; inr: number; usd: number; gbp: number; netInr: number; feeInr: number }>();
+    for (const r of surfaceOrdersRows.rows) {
+        soMap.set(str(r.surface), {
+            ordCreated: num(r.ord_created),
+            paid: num(r.paid),
+            inr: Number(r.inr || 0),
+            usd: Number(r.usd || 0),
+            gbp: Number(r.gbp || 0),
+            netInr: Math.round(Number(r.net_inr || 0) * 100) / 100,
+            feeInr: Math.round(Number(r.fee_inr || 0) * 100) / 100,
+        });
+    }
+    const scMap = new Map<string, number>();
+    for (const r of surfaceClaimsRows.rows) {
+        scMap.set(str(r.surface), num(r.free_claims));
+    }
+
+    const surfaceMatrix: VaultSurfaceRoiRow[] = SURFACE_META.map((m) => {
+        const sv = svMap.get(m.key) || { views: 0, checkouts: 0 };
+        const so = soMap.get(m.key) || { ordCreated: 0, paid: 0, inr: 0, usd: 0, gbp: 0, netInr: 0, feeInr: 0 };
+        const freeClaims = scMap.get(m.key) || 0;
+        const checkouts = Math.max(sv.checkouts, so.ordCreated);
+        const totalUnlocks = so.paid + freeClaims;
+        return {
+            surface: m.key,
+            label: m.label,
+            who: m.who,
+            views: sv.views,
+            checkouts,
+            paidOrders: so.paid,
+            freeClaims,
+            totalUnlocks,
+            viewToUnlockRate: sv.views > 0 ? Math.min(1, totalUnlocks / sv.views) : 0,
+            modalToPaidRate: checkouts > 0 ? Math.min(1, so.paid / checkouts) : 0,
+            inrRevenue: so.inr,
+            usdRevenue: so.usd,
+            gbpRevenue: so.gbp,
+            netProfitInr: so.netInr,
+            feeInr: so.feeInr,
+        };
+    }).sort((a, b) => b.netProfitInr - a.netProfitInr || b.totalUnlocks - a.totalUnlocks);
+
+    const fmtHour = (h: number) => {
+        const ampm = h >= 12 ? "PM" : "AM";
+        const h12 = h % 12 === 0 ? 12 : h % 12;
+        return `${h12}:00 ${ampm} IST${h >= 23 || h <= 1 ? " 🕛 Midnight Rush" : ""}`;
+    };
+
+    const nowMs = Date.now();
+    const calcDaysLeft = (iso: string) => {
+        if (!iso) return 0;
+        const msLeft = Date.parse(iso) - nowMs;
+        return Number.isFinite(msLeft) && msLeft > 0 ? Math.max(1, Math.ceil(msLeft / 86_400_000)) : 0;
+    };
+
+    const allOrders: VaultOrderLedgerRow[] = allOrderRows.rows.map((r) => {
+        const currency = str(r.currency || "INR");
+        const amount = Number(r.amount_display || 0);
+        const fallbackGrossInr =
+            currency === "INR" ? amount : currency === "GBP" ? amount * GBP_TO_INR : amount * USD_TO_INR;
+        const exactFromGateway = r.net_profit_inr !== null && r.net_profit_inr !== undefined;
+        const grossInr = Math.round(Number(r.gross_inr ?? fallbackGrossInr) * 100) / 100;
+        const feeInr =
+            r.gateway_fee_inr !== null && r.gateway_fee_inr !== undefined
+                ? Math.round(Number(r.gateway_fee_inr) * 100) / 100
+                : Math.round(grossInr * 0.0236 * 100) / 100;
+        const taxInr =
+            r.gateway_tax_inr !== null && r.gateway_tax_inr !== undefined
+                ? Math.round(Number(r.gateway_tax_inr) * 100) / 100
+                : Math.round((feeInr - feeInr / 1.18) * 100) / 100;
+        const netProfitInr = exactFromGateway
+            ? Math.round(Number(r.net_profit_inr) * 100) / 100
+            : Math.round((grossInr - feeInr) * 100) / 100;
+        const keepUntil = r.keep_until ? str(r.keep_until) : "";
+        return {
+            orderId: str(r.order_id),
+            paymentId: str(r.payment_id),
+            wishId: str(r.wish_id),
+            plan: str(r.plan),
+            region: str(r.region),
+            country: str(r.country),
+            currency,
+            amount,
+            grossInr,
+            feeInr,
+            taxInr,
+            netProfitInr,
+            exactFromGateway,
+            surface: str(r.surface),
+            who: str(r.who),
+            status: (r.status === "paid" || r.status === "failed" ? r.status : "created"),
+            isTest: Boolean(r.is_test),
+            method: str(r.payment_method || (r.status === "paid" ? "razorpay" : "pending")),
+            createdAt: str(r.created_at),
+            paidAt: str(r.paid_at || ""),
+            keepUntil,
+            daysLeft: calcDaysLeft(keepUntil),
+            stillActive: Boolean(r.still_active),
+        };
+    });
+
+    const activeKeepsakes: VaultActiveKeepsakeRow[] = activeKeepsakeRows.rows.map((r) => {
+        const keepUntil = r.keep_until ? str(r.keep_until) : "";
+        const hasPaidOrder = Boolean(r.vo_currency);
+        const source: VaultActiveKeepsakeRow["source"] = hasPaidOrder
+            ? r.vo_is_test
+                ? "paid_test"
+                : "paid_live"
+            : r.vc_free === false
+                ? "paid_live"
+                : "free_spot";
+        return {
+            wishId: str(r.wish_id),
+            slug: str(r.slug),
+            source,
+            spotNumber: num(r.vc_spot),
+            plan: str(r.plan || "30d"),
+            currency: str(r.vo_currency || r.vc_currency || "INR"),
+            amount: Number(r.vo_amount ?? r.vc_price ?? 0),
+            views: num(r.views),
+            opened: Boolean(r.opened),
+            createdAt: str(r.created_at),
+            keepUntil,
+            daysLeft: calcDaysLeft(keepUntil),
+        };
+    });
+
+    const vaultAvgViews = Math.round(Number(ks.vault_avg_views || 0) * 10) / 10;
+    const normalAvgViews = Math.round(Number(ks.normal_avg_views || 0) * 10) / 10;
+    const viewLiftMultiplier =
+        normalAvgViews > 0 && vaultAvgViews > 0 ? Math.round((vaultAvgViews / normalAvgViews) * 10) / 10 : 0;
+
+    // Smart Data-Driven Founder Insights
+    const insights: Array<{ icon: string; title: string; detail: string; tone: "good" | "warn" | "info" }> = [];
+
+    const bestSurface = [...surfaceMatrix]
+        .filter((s) => s.views >= 3 || s.totalUnlocks >= 1)
+        .sort((a, b) => b.viewToUnlockRate - a.viewToUnlockRate)[0];
+    if (bestSurface) {
+        insights.push({
+            icon: "🎯",
+            title: `Highest Converting Screen: ${bestSurface.label}`,
+            detail: `${bestSurface.totalUnlocks} unlocks from ${bestSurface.views} card views (${Math.round(bestSurface.viewToUnlockRate * 100)}% conversion · ${bestSurface.who} side).`,
+            tone: "good",
+        });
+    }
+
+    if (viewLiftMultiplier >= 1.4) {
+        insights.push({
+            icon: "🔁",
+            title: `Saved Vault Wishes Get ${viewLiftMultiplier}× More Re-Opens`,
+            detail: `Active Memory Vault wishes average ${vaultAvgViews} views/wish vs ${normalAvgViews} views on standard 10-hour wishes — recipients revisit keepsakes repeatedly.`,
+            tone: "good",
+        });
+    }
+
+    if (!policy.internationalPaidEnabled) {
+        insights.push({
+            icon: "🌍",
+            title: `International Paid Checkout Standby (${spotsLeft} Free Global Spots Left)`,
+            detail: `India (₹49 / ₹149) is collecting real Razorpay revenue right now while US/UK/Global users receive free early claims (${Number(fa.free_usd_val || 0).toFixed(2)} USD + £${Number(fa.free_gbp_val || 0).toFixed(2)} GBP intent validated). Flip the switch above as soon as Razorpay emails International approval!`,
+            tone: "info",
+        });
+    } else {
+        insights.push({
+            icon: "🌍",
+            title: "Global Multi-Currency Razorpay Active (INR + USD + GBP)",
+            detail: "India (₹49/₹149), Global ($2.49/$4.99), and UK (£1.99/£3.99) are all routed through live Razorpay checkout.",
+            tone: "good",
+        });
+    }
+
+    const unpaidRecent = num(oa.unpaid_recent_7d);
+    if (unpaidRecent > 0) {
+        insights.push({
+            icon: "⏳",
+            title: `${unpaidRecent} Unpaid Checkout Modal Open${unpaidRecent > 1 ? "s" : ""} (Last 7 Days)`,
+            detail: `Normal when a buyer compares ₹149 vs ₹49 before paying. Click "Reconcile Pending UPI Orders" anytime to auto-verify if any mobile UPI buyer closed their browser after paying.`,
+            tone: "warn",
+        });
+    }
+
+    const total1y = num(fa.total_1y) + num(oa.live_1y);
+    const total30d = num(fa.total_30d) + num(oa.live_30d);
+    if (total1y + total30d > 0) {
+        const share1y = Math.round((total1y / (total1y + total30d)) * 100);
+        insights.push({
+            icon: "💎",
+            title: `1-Year Plan Share: ${share1y}% (${total1y} of ${total1y + total30d} unlocks)`,
+            detail: `At ₹149 vs ₹49 (3.04× higher ticket), every 1-Year buyer generates the revenue of three 30-Day buyers at virtually zero extra Neon/B2 storage cost.`,
+            tone: "info",
+        });
+    }
+
+    const paidMethods = counts(methodRows.rows);
+    const methodDonut = [
+        ...paidMethods.map((m) => ({ key: `💳 ${m.key}`, n: m.n })),
+        ...(freeClaimed > 0 ? [{ key: "🎁 Early Free Gift", n: freeClaimed }] : []),
+    ];
+
+    return {
+        period: p,
+        razorpayMode,
+        policy,
+        revenue: {
+            livePaidTotal,
+            testPaidTotal,
+            todayPaid: num(oa.today_paid),
+            todayInr: Number(oa.today_inr || 0),
+            todayNetProfitInr,
+            liveInr,
+            liveUsd,
+            liveGbp,
+            combinedGrossInr: Math.round(combinedGrossInr * 100) / 100,
+            totalFeeInr,
+            totalTaxInr,
+            totalPlatformFeeExclTaxInr,
+            exactNetProfitInr,
+            profitMarginPct,
+            arpuGrossInr: livePaidTotal > 0 ? Math.round((combinedGrossInr / livePaidTotal) * 100) / 100 : 0,
+            arpuNetProfitInr: livePaidTotal > 0 ? Math.round((exactNetProfitInr / livePaidTotal) * 100) / 100 : 0,
+            periodPaid,
+            prevPeriodPaid: num(ppa.paid),
+            periodInr,
+            prevPeriodInr,
+            periodUsd,
+            periodGbp,
+            periodCombinedInr: Math.round(periodCombinedInr * 100) / 100,
+            periodFeeInr,
+            periodTaxInr,
+            periodNetProfitInr,
+            prevPeriodNetProfitInr,
+            live1y: num(oa.live_1y),
+            live30d: num(oa.live_30d),
+            unpaidModalsTotal: num(oa.unpaid_modals),
+            unpaidRecent7d: unpaidRecent,
+        },
+        freeLaunch: {
+            totalSpots: VAULT_FREE_LIMIT,
+            claimed: freeClaimed,
+            spotsLeft,
+            periodClaimed: periodFree,
+            inrIntent: Number(fa.free_inr_val || 0),
+            usdIntent: Number(fa.free_usd_val || 0),
+            gbpIntent: Number(fa.free_gbp_val || 0),
+        },
+        funnel: {
+            cardViews,
+            checkoutOpens,
+            dismissals: num(ea.dismissals),
+            periodPaid,
+            periodFree,
+            periodTotalUnlocks,
+            unpaidPeriod: num(pa.unpaid),
+            post200Clicks: num(ea.post200),
+            viewToModalRate: cardViews > 0 ? Math.min(1, checkoutOpens / cardViews) : 0,
+            modalToPaidRate: checkoutOpens > 0 ? Math.min(1, periodPaid / checkoutOpens) : 0,
+            viewToUnlockRate: cardViews > 0 ? Math.min(1, periodTotalUnlocks / cardViews) : 0,
+        },
+        keepsakes: {
+            activeTotal: num(ks.active_vault),
+            active1y: num(ks.active_1y),
+            active30d: num(ks.active_30d),
+            expiring7d: num(ks.expiring_7d),
+            vaultAvgViews,
+            normalAvgViews,
+            viewLiftMultiplier,
+        },
+        series: seriesRows.rows.map((r) => ({
+            day: p.isSingleDay ? fmtHourShort(num(r.bucket)) : str(r.day).slice(0, 10),
+            views: num(r.views),
+            checkouts: num(r.checkouts),
+            unlocks: num(r.unlocks),
+            paid: num(r.paid),
+            inr: Number(r.inr || 0),
+            netProfitInr: Number(r.net_inr || 0),
+        })),
+        surfaceMatrix,
+        planSplit: [
+            { key: "1 Full Year (₹149 / $4.99)", n: total1y },
+            { key: "30 Days (₹49 / $2.49)", n: total30d },
+        ],
+        methodSplit: methodDonut,
+        countries: counts(countryRows.rows),
+        peakHours: hourRows.rows.map((r) => ({ key: fmtHour(num(r.hr)), n: num(r.n) })),
+        insights,
+        allOrders,
+        activeKeepsakes,
+        freeClaims: freeClaimRows.rows.map((r) => ({
+            wishId: str(r.wish_id),
+            plan: str(r.plan),
+            region: str(r.region),
+            country: str(r.country),
+            currency: str(r.currency),
+            price: Number(r.listed_price || 0),
+            surface: str(r.surface),
+            who: str(r.who),
             spot: num(r.spot_number),
             keepUntil: str(r.keep_until),
             createdAt: str(r.created_at),
