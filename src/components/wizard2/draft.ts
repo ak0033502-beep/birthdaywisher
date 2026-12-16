@@ -200,11 +200,13 @@ export function applyTemplate(d: Draft, id: string): Draft {
     if (t.quirks) configs.quirks = { items: [...t.quirks] };
     if (t.award) configs.award = { title: t.award };
     if (t.promise) configs.promise = { text: t.promise, scratchOff: true, smileLock: false };
+    const hasGames = t.enabled.some((b) => isGame(b));
     return {
         ...d,
         mode: "template",
         template: id,
         wishType: t.wishType,
+        wantGames: d.wantGames || hasGames,
         recipient: { ...d.recipient, vibe: t.vibe, relationship: d.recipient.relationship || t.relationship },
         enabled: [...t.enabled],
         configs,

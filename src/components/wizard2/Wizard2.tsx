@@ -61,10 +61,63 @@ function loadDraft(): Draft | null {
 export function Wizard2() {
     const params = useSearchParams();
     const typeParam: WishType = params.get("type") === "anniversary" ? "anniversary" : "birthday";
+    const nameParam = (params.get("name") || "").trim().slice(0, 50);
+    const modeParam = params.get("mode");
+    const tplParam = (params.get("template") || "").trim();
     const tier = useTier();
     const { settings, toggle } = useWizardSettings();
+    const [quickName, setQuickName] = useState(nameParam);
 
-    const [d, setD] = useState<Draft>(() => newDraft(typeParam));
+    const [d, setD] = useState<Draft>(() => {
+        let base = newDraft(typeParam);
+        if (tplParam && TEMPLATES.some((t) => t.id === tplParam)) {
+            base = applyTemplate(base, tplParam);
+            if (nameParam) {
+                base = {
+                    ...base,
+                    recipient: {
+                        ...base.recipient,
+                        name: nameParam,
+                        ...(base.wishType === "anniversary" ? { coupleName: nameParam } : {}),
+                    },
+                };
+            }
+            return { ...base, step: "name" };
+        }
+        if (modeParam === "quick" || modeParam === "custom" || modeParam === "template") {
+            base = { ...base, mode: modeParam };
+            if (nameParam) {
+                base = {
+                    ...base,
+                    recipient: {
+                        ...base.recipient,
+                        name: nameParam,
+                        ...(typeParam === "anniversary" ? { coupleName: nameParam } : {}),
+                    },
+                };
+            }
+            const nextStep =
+                modeParam === "template"
+                    ? "template"
+                    : modeParam === "quick" && nameParam
+                        ? "block:photos"
+                        : "name";
+            return { ...base, step: nextStep };
+        }
+        if (nameParam) {
+            return {
+                ...base,
+                mode: "quick",
+                recipient: {
+                    ...base.recipient,
+                    name: nameParam,
+                    ...(typeParam === "anniversary" ? { coupleName: nameParam } : {}),
+                },
+                step: "block:photos",
+            };
+        }
+        return base;
+    });
     const [loaded, setLoaded] = useState(false);
     const [resume, setResume] = useState<Draft | null>(null);
     const [dir, setDir] = useState<"next" | "prev">("next");
@@ -476,28 +529,104 @@ export function Wizard2() {
             const pick = (m: Mode, e: React.MouseEvent<HTMLElement>) => {
                 flip(e); celebrate(e.currentTarget, 40);
                 const base = newDraft(typeParam);
-                const nd: Draft = m === "quick" ? { ...base, mode: m } : { ...base, mode: m };
-        track("wizard_mode", { mode: m, type: base.wishType });
-                setD({ ...nd, step: m === "template" ? "template" : "name" });
+                const typed = quickName.trim().slice(0, 50);
+                const withName: Draft = typed
+                    ? {
+                          ...base,
+                          recipient: {
+                              ...base.recipient,
+                              name: typed,
+                              ...(typeParam === "anniversary" ? { coupleName: typed } : {}),
+                          },
+                      }
+                    : base;
+                const nd: Draft = { ...withName, mode: m };
+                track("wizard_mode", { mode: m, type: base.wishType });
+                const targetStep = m === "template" ? "template" : m === "quick" && typed ? "block:photos" : "name";
+                setD({ ...nd, step: targetStep });
+                setDir("next");
+            };
+            const startFastWithName = (e: React.FormEvent) => {
+                e.preventDefault();
+                const typed = quickName.trim().slice(0, 50);
+                const base = newDraft(typeParam);
+                const nd: Draft = {
+                    ...base,
+                    mode: "quick",
+                    recipient: {
+                        ...base.recipient,
+                        name: typed,
+                        ...(typeParam === "anniversary" ? { coupleName: typed } : {}),
+                    },
+                    step: typed ? "block:photos" : "name",
+                };
+                celebrate(null, 50);
+                track("wizard_mode", { mode: "quick", type: base.wishType, fastBar: true });
+                setD(nd);
                 setDir("next");
             };
             return (
                 <>
                     {resume && (
-                        <div className="bw-card" style={{ padding: 16, marginBottom: 18, display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
-                            <span style={{ fontSize: 28 }} aria-hidden="true">💾</span>
+                        <div className="bw-card" style={{ padding: 14, marginBottom: 14, display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+                            <span style={{ fontSize: 24 }} aria-hidden="true">💾</span>
                             <div style={{ flex: 1, minWidth: 180 }}><b>Continue your surprise for {resume.recipient.name}?</b><div className="wz2-sub" style={{ margin: 0 }}>Your draft was saved on this device.</div></div>
                             <button type="button" className="bw-btn bw-btn-primary bw-btn-sm" onClick={() => { setD(resume); setResume(null); }}>Continue</button>
                             <button type="button" className="wz2-edit" onClick={() => { setResume(null); try { localStorage.removeItem(DRAFT_KEY); } catch { /* ignore */ } }}>Start fresh</button>
                         </div>
                     )}
-                    <div className="wz2-meta">Let&apos;s begin</div>
+                    <div className="wz2-meta">Let&apos;s begin · 100% Free &amp; No Login</div>
                     <h1 className="wz2-title">{d.wishType === "anniversary" ? "Create an anniversary surprise 💍" : "How do you want to create it?"}</h1>
-                    <p className="wz2-sub">You can change anything later. Nothing is lost.</p>
+                    <p className="wz2-sub" style={{ marginBottom: 10 }}>Quick-start with their name, or choose a build mode below.</p>
+
+                    <form
+                        onSubmit={startFastWithName}
+                        style={{
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: 6,
+                            width: "100%",
+                            maxWidth: 380,
+                            padding: "3px 4px 3px 13px",
+                            marginBottom: 16,
+                            borderRadius: 999,
+                            background: "var(--p-surface)",
+                            border: "1.5px solid color-mix(in srgb, var(--p-pink) 42%, var(--p-line))",
+                            boxShadow: "0 4px 14px rgba(255, 92, 138, 0.09)",
+                        }}
+                    >
+                        <input
+                            type="text"
+                            style={{
+                                flex: 1,
+                                minWidth: 0,
+                                border: 0,
+                                outline: "none",
+                                background: "transparent",
+                                padding: "5px 4px",
+                                fontSize: 13.5,
+                                fontWeight: 700,
+                                color: "var(--p-text)",
+                            }}
+                            value={quickName}
+                            maxLength={50}
+                            placeholder={d.wishType === "anniversary" ? "Couple's name (e.g. Riya & Aman)…" : "Their name (e.g. Rahul)…"}
+                            aria-label="Recipient name quick start"
+                            onChange={(e) => setQuickName(e.target.value)}
+                        />
+                        <button
+                            type="submit"
+                            className="bw-btn bw-btn-primary bw-btn-sm"
+                            style={{ flexShrink: 0, padding: "6px 13px", fontSize: 12.5, borderRadius: 999, minHeight: 0 }}
+                        >
+                            ⚡ 60s Start →
+                        </button>
+                    </form>
+
                     <div className="wz2-grid" style={{ ["--cols" as string]: 3 }}>
-                        <button type="button" className="bw-card wz2-mode" onClick={(e) => pick("quick", e)}><div className="e" aria-hidden="true">⚡</div><h3>Quick</h3><p>Name, a few photos and a message. Done.</p><span className="time">⏱ ~1 min</span></button>
-                        <button type="button" className="bw-card wz2-mode is-rec" onClick={(e) => pick("template", e)}><div className="e" aria-hidden="true">🎨</div><h3>Template</h3><p>Pick a ready design; everything is pre-filled.</p><span className="time">⏱ ~2 min</span></button>
-                        <button type="button" className="bw-card wz2-mode" onClick={(e) => pick("custom", e)}><div className="e" aria-hidden="true">🛠️</div><h3>Full Custom</h3><p>Choose every ingredient: quiz, voice, puzzle…</p><span className="time">⏱ 3–5 min</span></button>
+                        <button type="button" className="bw-card wz2-mode is-rec" onClick={(e) => pick("quick", e)}><div className="e" aria-hidden="true">⚡</div><h3>Quick</h3><p>Name, photos and a heartfelt or funny message. Done.</p><span className="time">🔥 ~1 min · Fastest</span></button>
+                        <button type="button" className="bw-card wz2-mode" onClick={(e) => pick("template", e)}><div className="e" aria-hidden="true">🎨</div><h3>Ready Template</h3><p>Pick a ready design; everything is pre-filled.</p><span className="time">⏱ ~2 min</span></button>
+                        <button type="button" className="bw-card wz2-mode" onClick={(e) => pick("custom", e)}><div className="e" aria-hidden="true">🛠️</div><h3>Full Custom + 12 Games</h3><p>Choose every ingredient: quiz, voice, mic cake…</p><span className="time">🎮 3–5 min</span></button>
                     </div>
                     <CuppyMagicAutoBuild
                         wishType={typeParam}
@@ -1000,11 +1129,13 @@ function LinkStep({ d, patch, Name, chap, env }: { d: Draft; patch: (p: Partial<
 /* ================= Finish ================= */
 function Finish({ result, d, Name, onAgain, celebrate }: { result: { id: string; slug?: string }; d: Draft; Name: string; onAgain: () => void; celebrate: (el?: Element | null, n?: number) => void }) {
     const [open, setOpen] = useState(false);
+    const [boxHidden, setBoxHidden] = useState(false);
     const [copied, setCopied] = useState(false);
     const [dashCopied, setDashCopied] = useState(false);
     const [sharedOnce, setSharedOnce] = useState(false);
     const [askReview, setAskReview] = useState(false);
     const reviewTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const hideBoxTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
     const giftRef = useRef<HTMLDivElement>(null);
     // Ask for a quick review once the link is in hand (sooner right after they copy / share it)
     const queueReview = useCallback((ms: number) => {
@@ -1012,21 +1143,44 @@ function Finish({ result, d, Name, onAgain, celebrate }: { result: { id: string;
         if (reviewTimer.current) clearTimeout(reviewTimer.current);
         reviewTimer.current = setTimeout(() => setAskReview(true), ms);
     }, []);
-    useEffect(() => () => { if (reviewTimer.current) clearTimeout(reviewTimer.current); }, []);
+    const popAndHideGift = useCallback(() => {
+        setOpen((wasOpen) => {
+            if (!wasOpen) {
+                celebrate(giftRef.current, 180);
+                queueReview(9000);
+                if (hideBoxTimer.current) clearTimeout(hideBoxTimer.current);
+                hideBoxTimer.current = setTimeout(() => setBoxHidden(true), 560);
+            }
+            return true;
+        });
+    }, [celebrate, queueReview]);
+    useEffect(() => {
+        const autoOpenTimer = setTimeout(() => {
+            popAndHideGift();
+        }, 420);
+        return () => clearTimeout(autoOpenTimer);
+    }, [popAndHideGift]);
+    useEffect(() => () => {
+        if (reviewTimer.current) clearTimeout(reviewTimer.current);
+        if (hideBoxTimer.current) clearTimeout(hideBoxTimer.current);
+    }, []);
     const origin = typeof window !== "undefined" ? window.location.origin : "https://www.birthdaywisher.fun";
     const link = result.slug ? `${origin}/w/${result.slug}` : `${origin}/wish/${result.id}`;
     const dashLink = `${origin}/dashboard/${result.id}`;
+    const saveTrackerWaText = `📊 Private Live Open Tracker for ${Name}'s surprise (tap anytime to see views & favourite slides):\n${dashLink}\n\n📋 All my created wishes:\n${origin}/my-wishes`;
     const shareText = `${d.previewText || `🎁 ${Name}, you've got a surprise! Tap to open`}\n${link}`;
     const badges = ["🎉 First Surprise", ...(isOn(d, "photos") && getConfig(d, "photos").items.length >= 3 ? ["📸 Memory Master"] : []), ...(isOn(d, "voice") && getConfig(d, "voice").audioUrl ? ["🎤 Voice of Love"] : []), ...(d.recipient.vibe === "hardcore-roast" ? ["🔥 Roast King"] : []), ...(isOn(d, "quiz") ? ["🧠 Quiz Master"] : []), ...(chosenGames(d).length && d.wantGames ? ["🎮 Game Maker"] : [])];
 
     return (
         <div className="wz2-finish">
             <h1 className="wz2-title">Your surprise is ready! 🎉</h1>
-            <p className="wz2-sub">{open ? "Here's your magic link 👇" : "Tap the gift to get your link"}</p>
-            <div ref={giftRef} style={{ display: "flex", justifyContent: "center", margin: "150px 0 40px" }}>
-                <GiftCube big open={open} pop="🔗" label="Open the gift" onClick={() => { if (!open) { setOpen(true); celebrate(giftRef.current, 200); queueReview(8000); } }} />
-            </div>
-            {open && (
+            <p className="wz2-sub">{boxHidden ? "Send your magic link below — then track live when they open it 👇" : "Unwrapping your magic link…"}</p>
+            {!boxHidden && (
+                <div ref={giftRef} style={{ display: "flex", justifyContent: "center", margin: "150px 0 40px" }}>
+                    <GiftCube big open={open} pop="🔗" label="Open the gift" onClick={popAndHideGift} />
+                </div>
+            )}
+            {boxHidden && (
                 <>
                     <div className="wz2-linkbox">
                         <code>{link.replace(/^https?:\/\//, "")}</code>
@@ -1054,23 +1208,54 @@ function Finish({ result, d, Name, onAgain, celebrate }: { result: { id: string;
                                 : "color-mix(in srgb, var(--p-grape) 5%, var(--p-card))",
                         }}
                     >
-                        <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 4, flexWrap: "wrap" }}>
-                            <span style={{ fontSize: 20 }} aria-hidden="true">📊</span>
-                            <b style={{ fontFamily: "var(--p-font-display)", fontSize: 17 }}>
-                                {sharedOnce ? `Sent! Now track when ${Name} opens it` : `Know when ${Name} opens your surprise!`}
-                            </b>
+                        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 6, flexWrap: "wrap" }}>
+                            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                                <span style={{ fontSize: 20 }} aria-hidden="true">🔔</span>
+                                <b style={{ fontFamily: "var(--p-font-display)", fontSize: 17 }}>
+                                    {sharedOnce ? `Sent! Check live when ${Name} opens it` : `Live Open & Reaction Tracker`}
+                                </b>
+                            </div>
+                            <span
+                                style={{
+                                    fontSize: 11.5,
+                                    fontWeight: 800,
+                                    padding: "4px 10px",
+                                    borderRadius: 999,
+                                    background: "rgba(22, 163, 74, 0.14)",
+                                    color: "#15803d",
+                                }}
+                            >
+                                ● Waiting for first open
+                            </span>
                         </div>
                         <p style={{ margin: "0 0 12px", fontSize: 13.5, fontWeight: 700, color: "var(--p-muted)", lineHeight: 1.45 }}>
-                            See live views, total seconds spent, and which photo, game, or message {Name} loved most. Saved automatically under <b>📊 Track Wish</b> on this browser!
+                            See the exact moment {Name} opens your link, total seconds spent, and which photo, game, or message {Name} loved most!
                         </p>
                         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                             <Link
                                 href={`/dashboard/${result.id}`}
+                                onClick={() => track("cta_click", { label: "finish_open_dashboard" })}
                                 className="bw-btn bw-btn-primary bw-btn-sm"
                                 style={{ background: "linear-gradient(135deg, var(--p-grape), var(--p-pink))" }}
                             >
                                 📊 Open Live Reaction Tracker →
                             </Link>
+                            <Link
+                                href="/my-wishes"
+                                onClick={() => track("cta_click", { label: "finish_open_my_wishes" })}
+                                className="bw-btn bw-btn-ghost bw-btn-sm"
+                            >
+                                📋 All My Wishes
+                            </Link>
+                            <a
+                                href={`https://wa.me/?text=${encodeURIComponent(saveTrackerWaText)}`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                onClick={() => track("cta_click", { label: "finish_save_tracker_wa" })}
+                                className="bw-btn bw-btn-ghost bw-btn-sm"
+                            >
+                                📲 Save Tracker on WhatsApp
+                            </a>
                             <button
                                 type="button"
                                 className="bw-btn bw-btn-ghost bw-btn-sm"
@@ -1084,7 +1269,7 @@ function Finish({ result, d, Name, onAgain, celebrate }: { result: { id: string;
                                     }
                                 }}
                             >
-                                {dashCopied ? "✅ Tracker Link Copied!" : "🔖 Copy My Tracker Link"}
+                                {dashCopied ? "✅ Tracker Copied!" : "🔖 Copy Tracker URL"}
                             </button>
                         </div>
                     </div>

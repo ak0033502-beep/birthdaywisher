@@ -9,7 +9,12 @@ export const revalidate = 600;
 async function getWishCount(): Promise<number> {
     try {
         const res = await Promise.race([
-            sql`SELECT COALESCE((v->>'total')::int, 0) AS total FROM admin_kv WHERE k = 'public_wish_counter'`,
+            sql`
+                SELECT GREATEST(
+                    COALESCE((SELECT (v->>'total')::int FROM admin_kv WHERE k = 'public_wish_counter'), 0),
+                    (SELECT COUNT(*)::int FROM wish_ledger)
+                ) AS total
+            `,
             new Promise<{ rows: Array<{ total?: number }> }>((resolve) => setTimeout(() => resolve({ rows: [] }), 1500)),
         ]);
         return Math.max(0, Number(res.rows[0]?.total) || 0);
@@ -65,8 +70,10 @@ export async function GET() {
         ratingLine,
         ``,
         `## Core Tools`,
-        `- [Create a Birthday Surprise](${SITE_URL}/create): Build a full multi-chapter interactive birthday or anniversary story in ~3 minutes.`,
-        `- [Wedding Anniversary Surprise Maker](${SITE_URL}/anniversary): Custom couple anniversary stories with timeline games, photos, voice notes, and music.`,
+        `- [Create a Birthday Surprise](${SITE_URL}/create): Build a full multi-chapter interactive birthday or anniversary story in ~1–3 minutes (Quick 60s Mode, Templates, Full Custom, or Cuppy AI 10s Builder).`,
+        `- [Wedding Anniversary Surprise Maker](${SITE_URL}/anniversary): Free interactive couple anniversary stories with timeline games, heartbeat sync, photos, voice notes, and music.`,
+        `- [Blow the Candles Virtual Birthday Cake](${SITE_URL}/games/blow-the-candles): 3-tier virtual birthday cake your friend actually blows out using their phone microphone (or taps) on WhatsApp.`,
+        `- [Hold My Hand Long-Distance Heartbeat Link](${SITE_URL}/games/hold-my-hand): Touch-screen heartbeat sync surprise across any distance.`,
         `- [All 12 Free Birthday Games](${SITE_URL}/birthday-wishes-game): Playable 30-second surprise links or mix up to 4 games into one full story.`,
         ``,
         `## 12 Playable Birthday & Anniversary Games`,
@@ -89,7 +96,7 @@ export async function GET() {
         `- [100+ Best Friend Birthday Wishes & Quotes](${SITE_URL}/blog/best-friend-quotes)`,
         `- [120+ Wedding Anniversary Wishes for Couple](${SITE_URL}/blog/wedding-anniversary-wishes-for-couple)`,
         `- [80+ Birthday Wishes for Colleague, Coworker & Boss](${SITE_URL}/blog/birthday-wishes-for-colleague)`,
-        `- [75+ Cute Birthday Wishes for Your Crush](${SITE_URL}/blog/birthday-wishes-for-crush)`,
+        `- [100+ Birthday Wishes for Your Crush (Cute, Flirty, Secret & Hinglish Copy-Paste)](${SITE_URL}/blog/birthday-wishes-for-crush)`,
         `- [Romantic Birthday Wishes for Partner](${SITE_URL}/blog/romantic-wishes)`,
         `- [Long-Distance Birthday Ideas](${SITE_URL}/blog/long-distance-birthday-ideas)`,
         ``,

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { PartyPage, Prose, CtaCard } from "@/components/party/PartyPage";
 import { AdUnit } from "@/components/seo/AdUnit";
+import { QuickStartNameBar } from "@/components/seo/QuickStartNameBar";
 import { Bunting } from "@/components/party/Decor";
 
 interface UseCaseEntry {
@@ -582,7 +583,17 @@ export default async function UseCasePage({ params }: { params: Promise<{ slug: 
                                     <li key={i}>{benefit}</li>
                                 ))}
                             </ul>
-                            <Link href={createHref} className="bw-btn bw-btn-primary bw-uc-cta">{data.heroEmoji} {data.ctaText}</Link>
+                            <QuickStartNameBar
+                                wishType={isAnniversary ? "anniversary" : "birthday"}
+                                buttonLabel={`⚡ ${data.ctaText} →`}
+                                surface={slug}
+                            />
+                            <p style={{ margin: "6px 0 0", fontSize: 12.5, fontWeight: 700, color: "var(--p-muted)" }}>
+                                Zero login · 100% Free · Opens on WhatsApp &amp; Instagram · Or{" "}
+                                <Link href={createHref} style={{ color: "var(--p-pink)", textDecoration: "underline" }}>
+                                    explore all 12 games &amp; templates
+                                </Link>
+                            </p>
                         </div>
 
                         <div className="bw-uc-visual" aria-hidden="true">
