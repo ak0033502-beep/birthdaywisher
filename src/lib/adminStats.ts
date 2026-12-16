@@ -10,6 +10,7 @@ import { getB2DetailedTelemetry, getB2UsageSummary, type B2UsageSummary } from "
 import { ensureReviewsTable } from "@/lib/reviews";
 import { ensureDb } from "@/lib/db";
 import { getCuppyConfig } from "@/lib/cuppyConfig";
+import { getRazorpayKeyMode, getVaultCheckoutPolicy } from "@/lib/razorpay";
 import { VAULT_FREE_LIMIT } from "@/lib/vaultPricing";
 
 cloudinary.config({ cloud_name: process.env.CLOUDINARY_CLOUD_NAME, api_key: process.env.CLOUDINARY_API_KEY, api_secret: process.env.CLOUDINARY_API_SECRET });
@@ -841,13 +842,27 @@ export async function getWishOps(includeUsage = true) {
     };
 }
 
-/* ======================= 10. Memory Vault Launch Test (200 Free) ======================= */
+/* ======================= 10. Memory Vault Revenue & Razorpay Telemetry ======================= */
 export async function getVaultAdminStats(periodArg: AdminPeriodArg) {
     const p = resolveAdminPeriod(periodArg);
     await ensureDb().catch(() => {});
     await ensureAnalytics().catch(() => {});
 
-    const [totals, periodCount, plans, regions, whoRows, evRows, recentClaims] = await Promise.all([
+    const razorpayMode = getRazorpayKeyMode();
+    const vaultPolicy = await getVaultCheckoutPolicy();
+
+    const [
+        totals,
+        periodCount,
+        paidTotals,
+        paidPeriod,
+        recentOrders,
+        plans,
+        regions,
+        whoRows,
+        evRows,
+        recentClaims,
+    ] = await Promise.all([
         safe(
             () => sql`
                 SELECT
@@ -873,6 +888,50 @@ export async function getVaultAdminStats(periodArg: AdminPeriodArg) {
             "vault.period",
         ),
         safe(
+            () => sql`
+                SELECT
+                    COUNT(*) FILTER (WHERE status = 'paid' AND is_test = FALSE)::int AS live_paid,
+                    COUNT(*) FILTER (WHERE status = 'paid' AND is_test = TRUE)::int AS test_paid,
+                    COUNT(*) FILTER (WHERE is_test = FALSE)::int AS live_orders_created,
+                    COALESCE(SUM(amount_display) FILTER (WHERE status = 'paid' AND is_test = FALSE AND currency = 'INR'), 0) AS live_inr,
+                    COALESCE(SUM(amount_display) FILTER (WHERE status = 'paid' AND is_test = FALSE AND currency = 'USD'), 0) AS live_usd,
+                    COALESCE(SUM(amount_display) FILTER (WHERE status = 'paid' AND is_test = FALSE AND currency = 'GBP'), 0) AS live_gbp
+                FROM vault_orders
+            `,
+            { rows: [] as Row[] } as never,
+            "vault.paidTotals",
+        ),
+        safe(
+            () => sql`
+                SELECT
+                    COUNT(*) FILTER (WHERE status = 'paid' AND is_test = FALSE)::int AS period_paid,
+                    COUNT(*) FILTER (WHERE is_test = FALSE)::int AS period_orders_created,
+                    COALESCE(SUM(amount_display) FILTER (WHERE status = 'paid' AND is_test = FALSE AND currency = 'INR'), 0) AS period_inr,
+                    COALESCE(SUM(amount_display) FILTER (WHERE status = 'paid' AND is_test = FALSE AND currency = 'USD'), 0) AS period_usd,
+                    COALESCE(SUM(amount_display) FILTER (WHERE status = 'paid' AND is_test = FALSE AND currency = 'GBP'), 0) AS period_gbp
+                FROM vault_orders
+                WHERE COALESCE(paid_at, created_at) >= ${p.startIso}::timestamptz
+                  AND COALESCE(paid_at, created_at) < ${p.endIso}::timestamptz
+            `,
+            { rows: [] as Row[] } as never,
+            "vault.paidPeriod",
+        ),
+        safe(
+            () => sql`
+                SELECT vo.order_id, vo.payment_id, vo.wish_id, vo.plan, vo.region, vo.country,
+                       vo.currency, vo.amount_display, vo.surface, vo.who, vo.status,
+                       vo.is_test, vo.payment_method, vo.keep_until, vo.created_at, vo.paid_at,
+                       (w.id IS NOT NULL) AS still_active
+                FROM vault_orders vo
+                LEFT JOIN wishes w ON w.id = vo.wish_id
+                WHERE vo.status = 'paid'
+                ORDER BY COALESCE(vo.paid_at, vo.created_at) DESC
+                LIMIT 25
+            `,
+            { rows: [] as Row[] } as never,
+            "vault.recentOrders",
+        ),
+        safe(
             () => sql`SELECT plan AS key, COUNT(*)::int AS n FROM vault_claims GROUP BY 1 ORDER BY 2 DESC`,
             { rows: [] as Row[] } as never,
             "vault.plans",
@@ -891,10 +950,11 @@ export async function getVaultAdminStats(periodArg: AdminPeriodArg) {
             () => sql`
                 SELECT
                     COUNT(DISTINCT sid) FILTER (WHERE name = 'vault_view')::int AS views,
+                    COUNT(*) FILTER (WHERE name = 'vault_checkout_open')::int AS checkouts,
                     COUNT(*) FILTER (WHERE name = 'vault_post200_click')::int AS post200
                 FROM site_events
                 WHERE ts >= ${p.startIso}::timestamptz AND ts < ${p.endIso}::timestamptz
-                  AND name IN ('vault_view', 'vault_post200_click')
+                  AND name IN ('vault_view', 'vault_checkout_open', 'vault_post200_click')
             `,
             { rows: [] as Row[] } as never,
             "vault.events",
@@ -902,7 +962,7 @@ export async function getVaultAdminStats(periodArg: AdminPeriodArg) {
         safe(
             () => sql`
                 SELECT vc.wish_id, vc.plan, vc.region, vc.country, vc.currency, vc.listed_price, vc.surface, vc.who,
-                       vc.spot_number, vc.keep_until, vc.created_at, (w.id IS NOT NULL) AS still_active
+                       vc.is_free_spot, vc.spot_number, vc.keep_until, vc.created_at, (w.id IS NOT NULL) AS still_active
                 FROM vault_claims vc
                 LEFT JOIN wishes w ON w.id = vc.wish_id
                 ORDER BY vc.created_at DESC
@@ -915,21 +975,52 @@ export async function getVaultAdminStats(periodArg: AdminPeriodArg) {
 
     const t = totals.rows[0] || {};
     const pc = periodCount.rows[0] || {};
+    const pt = paidTotals.rows[0] || {};
+    const pp = paidPeriod.rows[0] || {};
     const e = evRows.rows[0] || {};
     const claimed = Math.min(VAULT_FREE_LIMIT, num(t.claimed));
     return {
+        razorpayMode,
+        internationalPaidEnabled: vaultPolicy.internationalPaidEnabled,
         totalSpots: VAULT_FREE_LIMIT,
         claimed,
         periodClaimed: num(pc.period_claimed),
         spotsLeft: Math.max(0, VAULT_FREE_LIMIT - claimed),
         cardViews: num(e.views),
+        checkoutOpens: Math.max(num(e.checkouts), num(pp.period_orders_created)),
         post200Clicks: num(e.post200),
+        livePaidTotal: num(pt.live_paid),
+        testPaidTotal: num(pt.test_paid),
+        periodPaid: num(pp.period_paid),
+        liveInrRevenue: Number(pt.live_inr || 0),
+        liveUsdRevenue: Number(pt.live_usd || 0),
+        liveGbpRevenue: Number(pt.live_gbp || 0),
+        periodInrRevenue: Number(pp.period_inr || 0),
+        periodUsdRevenue: Number(pp.period_usd || 0),
+        periodGbpRevenue: Number(pp.period_gbp || 0),
         inrValue: Number(t.inr_val || 0),
         usdValue: Number(t.usd_val || 0),
         gbpValue: Number(t.gbp_val || 0),
         plans: counts(plans.rows),
         regions: counts(regions.rows),
         who: counts(whoRows.rows),
+        recentOrders: recentOrders.rows.map((r) => ({
+            orderId: str(r.order_id),
+            paymentId: str(r.payment_id),
+            wishId: str(r.wish_id),
+            plan: str(r.plan),
+            region: str(r.region),
+            country: str(r.country),
+            currency: str(r.currency),
+            amount: Number(r.amount_display || 0),
+            surface: str(r.surface),
+            who: str(r.who),
+            isTest: Boolean(r.is_test),
+            method: str(r.payment_method || "razorpay"),
+            keepUntil: str(r.keep_until),
+            paidAt: str(r.paid_at || r.created_at),
+            stillActive: Boolean(r.still_active),
+        })),
         recentClaims: recentClaims.rows.map((r) => ({
             wishId: str(r.wish_id),
             plan: str(r.plan),
@@ -939,6 +1030,7 @@ export async function getVaultAdminStats(periodArg: AdminPeriodArg) {
             price: Number(r.listed_price || 0),
             surface: str(r.surface),
             who: str(r.who),
+            isFreeSpot: r.is_free_spot !== false,
             spot: num(r.spot_number),
             keepUntil: str(r.keep_until),
             createdAt: str(r.created_at),
@@ -1555,6 +1647,10 @@ function humanLiveEvent(name: string, path: string, props: Record<string, unknow
             return { icon: "🎬", text: "Tapped Watch Short Video Ad" };
         case "cuppy_reward_granted":
             return { icon: "✅", text: "Watched Full Video Ad (+5 AI)" };
+        case "vault_paid":
+            return { icon: "💰", text: `Paid Memory Vault (${str(props?.plan || "1y")})` };
+        case "vault_test_paid":
+            return { icon: "🧪", text: `Razorpay Test Vault Verified (${str(props?.plan || "1y")})` };
         case "vault_claim":
             return { icon: "🛡️", text: "Claimed Memory Vault spot" };
         case "cta_click":

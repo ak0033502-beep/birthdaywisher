@@ -6,8 +6,16 @@ import { isSameOriginAdmin } from "@/lib/adminAuth";
 import { cleanupExpiredWishes, cleanupOrphanCloudinaryMedia, deleteWishNow } from "@/lib/db";
 import { kvSet, rollupAndPrune } from "@/lib/analytics";
 import { submitAllToIndexNow } from "@/lib/indexNow";
+import { setInternationalPaidEnabled } from "@/lib/razorpay";
 
 export type ActionResult = { ok: boolean; msg: string };
+
+export async function toggleInternationalVaultAction(form: FormData): Promise<void> {
+    if (!(await isSameOriginAdmin())) return;
+    const enable = String(form.get("enable")) === "1";
+    await setInternationalPaidEnabled(enable);
+    revalidatePath("/admin");
+}
 
 export async function deleteWishAction(_: ActionResult | null, form: FormData): Promise<ActionResult> {
     if (!(await isSameOriginAdmin())) return { ok: false, msg: "Not authorized" };

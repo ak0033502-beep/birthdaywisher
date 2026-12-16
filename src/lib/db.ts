@@ -71,12 +71,13 @@ export function ensureDb(): Promise<void> {
 
 async function setupDb() {
     {
-        // Fast probe avoids running 9 CREATE/ALTER DDL locks on every serverless cold start
+        // Fast probe avoids running DDL locks on every serverless cold start
         const probe = await sql`
             SELECT to_regclass('public.vault_claims') AS vc,
-                   to_regclass('public.wish_analytics') AS wa
+                   to_regclass('public.wish_analytics') AS wa,
+                   to_regclass('public.vault_orders') AS vo
         `;
-        if (probe.rows[0]?.vc && probe.rows[0]?.wa) return;
+        if (probe.rows[0]?.vc && probe.rows[0]?.wa && probe.rows[0]?.vo) return;
 
         await sql`
             CREATE TABLE IF NOT EXISTS wishes (
@@ -128,6 +129,32 @@ async function setupDb() {
                 created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
             );
         `;
+
+        // Razorpay Memory Vault Orders (tamper-proof server-locked orders & verified payments)
+        await sql`
+            CREATE TABLE IF NOT EXISTS vault_orders (
+                id SERIAL PRIMARY KEY,
+                order_id VARCHAR(64) UNIQUE NOT NULL,
+                payment_id VARCHAR(64) UNIQUE DEFAULT NULL,
+                wish_id VARCHAR(10) NOT NULL,
+                plan VARCHAR(16) NOT NULL,
+                region VARCHAR(8) NOT NULL,
+                country VARCHAR(8) DEFAULT NULL,
+                currency VARCHAR(8) NOT NULL,
+                amount_subunits INTEGER NOT NULL,
+                amount_display NUMERIC(10, 2) NOT NULL,
+                surface VARCHAR(24) NOT NULL,
+                who VARCHAR(16) NOT NULL,
+                status VARCHAR(20) NOT NULL DEFAULT 'created',
+                is_test BOOLEAN NOT NULL DEFAULT FALSE,
+                payment_method VARCHAR(32) DEFAULT NULL,
+                keep_until TIMESTAMP WITH TIME ZONE DEFAULT NULL,
+                created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+                paid_at TIMESTAMP WITH TIME ZONE DEFAULT NULL
+            );
+        `;
+        await sql`CREATE INDEX IF NOT EXISTS vault_orders_wish_idx ON vault_orders (wish_id);`;
+        await sql`CREATE INDEX IF NOT EXISTS vault_orders_status_idx ON vault_orders (status, is_test, paid_at DESC);`;
     }
 }
 
@@ -813,6 +840,8 @@ export async function peekWishPreview(id: string): Promise<{ name: string; kind:
     }
 }
 
+export type VaultSavedVia = "razorpay_live" | "razorpay_test" | "free_spot" | null;
+
 export interface VaultStatusResult {
     totalSpots: number;
     claimedSpots: number;
@@ -821,6 +850,9 @@ export interface VaultStatusResult {
     savedPlan: VaultPlanId | null;
     keepUntil: string | null;
     spotNumber: number | null;
+    savedVia: VaultSavedVia;
+    paidCurrency?: string | null;
+    paidAmount?: number | null;
 }
 
 export async function getVaultStatus(wishId?: string): Promise<VaultStatusResult> {
@@ -838,32 +870,67 @@ export async function getVaultStatus(wishId?: string): Promise<VaultStatusResult
             savedPlan: null,
             keepUntil: null,
             spotNumber: null,
+            savedVia: null,
+            paidCurrency: null,
+            paidAmount: null,
         };
     }
 
-    // Single DB round-trip combining global spot count + wish save status
+    // Single DB round-trip combining global spot count + wish save status + latest paid Razorpay order
     const { rows } = await sql`
         SELECT
             (SELECT COUNT(*)::int FROM vault_claims WHERE is_free_spot = TRUE) AS total_claimed,
             vc.plan,
             vc.keep_until,
             vc.spot_number,
+            vc.is_free_spot,
             w.keep_until AS w_keep,
-            w.vault_plan AS w_plan
+            w.vault_plan AS w_plan,
+            vo.is_test AS vo_is_test,
+            vo.currency AS vo_currency,
+            vo.amount_display AS vo_amount,
+            vo.keep_until AS vo_keep,
+            vo.plan AS vo_plan
         FROM (SELECT 1) AS dummy
         LEFT JOIN wishes w ON w.id = ${validWishId}
         LEFT JOIN vault_claims vc ON vc.wish_id = ${validWishId}
+        LEFT JOIN LATERAL (
+            SELECT is_test, currency, amount_display, keep_until, plan
+            FROM vault_orders
+            WHERE wish_id = ${validWishId} AND status = 'paid'
+            ORDER BY paid_at DESC NULLS LAST, id DESC
+            LIMIT 1
+        ) vo ON TRUE
         LIMIT 1
     `;
 
     const row = rows[0];
     const claimedSpots = Math.min(VAULT_FREE_LIMIT, Number(row?.total_claimed ?? 0));
     const spotsLeft = Math.max(0, VAULT_FREE_LIMIT - claimedSpots);
-    const keepRaw = row?.keep_until || row?.w_keep || null;
-    const planRaw = (row?.plan || row?.w_plan || null) as VaultPlanId | null;
+    const candidates = [row?.w_keep, row?.vo_keep, row?.keep_until]
+        .filter(Boolean)
+        .map((d) => new Date(String(d)).getTime())
+        .filter((ms) => Number.isFinite(ms));
+    const maxKeepMs = candidates.length > 0 ? Math.max(...candidates) : 0;
+    const keepIso = maxKeepMs > 0 ? new Date(maxKeepMs).toISOString() : null;
+    const wishSaved = !!(keepIso && maxKeepMs > Date.now());
+    const planRaw = (
+        row?.w_plan === "1y" || row?.vo_plan === "1y" || row?.plan === "1y"
+            ? "1y"
+            : row?.w_plan || row?.vo_plan || row?.plan || null
+    ) as VaultPlanId | null;
     const spotNumber = row?.spot_number ? Number(row.spot_number) : null;
-    const keepIso = keepRaw ? new Date(String(keepRaw)).toISOString() : null;
-    const wishSaved = !!(keepIso && new Date(keepIso).getTime() > Date.now());
+
+    let savedVia: VaultSavedVia = null;
+    if (wishSaved) {
+        if (row?.vo_currency) {
+            savedVia = row?.vo_is_test ? "razorpay_test" : "razorpay_live";
+        } else if (row?.is_free_spot === false) {
+            savedVia = "razorpay_live";
+        } else {
+            savedVia = "free_spot";
+        }
+    }
 
     return {
         totalSpots: VAULT_FREE_LIMIT,
@@ -873,7 +940,243 @@ export async function getVaultStatus(wishId?: string): Promise<VaultStatusResult
         savedPlan: wishSaved ? planRaw : null,
         keepUntil: wishSaved ? keepIso : null,
         spotNumber: wishSaved ? spotNumber : null,
+        savedVia,
+        paidCurrency: wishSaved && row?.vo_currency ? String(row.vo_currency) : null,
+        paidAmount: wishSaved && row?.vo_amount !== null && row?.vo_amount !== undefined ? Number(row.vo_amount) : null,
     };
+}
+
+export interface VaultOrderRecord {
+    id: number;
+    orderId: string;
+    paymentId: string | null;
+    wishId: string;
+    plan: VaultPlanId;
+    region: VaultRegion;
+    country: string;
+    currency: string;
+    amountSubunits: number;
+    amountDisplay: number;
+    surface: VaultSurface;
+    who: string;
+    status: "created" | "paid" | "failed";
+    isTest: boolean;
+    paymentMethod: string | null;
+    keepUntil: string | null;
+}
+
+export async function recordVaultOrderCreated(input: {
+    orderId: string;
+    wishId: string;
+    plan: VaultPlanId;
+    region: VaultRegion;
+    country: string;
+    currency: string;
+    amountSubunits: number;
+    amountDisplay: number;
+    surface: VaultSurface;
+    isTest: boolean;
+}): Promise<void> {
+    await ensureDb();
+    const who = input.surface === "finale" ? "recipient" : "creator";
+    await sql`
+        INSERT INTO vault_orders (
+            order_id, wish_id, plan, region, country, currency,
+            amount_subunits, amount_display, surface, who, status, is_test
+        )
+        VALUES (
+            ${input.orderId},
+            ${input.wishId},
+            ${input.plan},
+            ${input.region},
+            ${input.country.slice(0, 8)},
+            ${input.currency},
+            ${input.amountSubunits},
+            ${input.amountDisplay},
+            ${input.surface},
+            ${who},
+            'created',
+            ${input.isTest}
+        )
+        ON CONFLICT (order_id) DO NOTHING
+    `;
+}
+
+export async function getVaultOrderByOrderId(orderId: string): Promise<VaultOrderRecord | null> {
+    if (!orderId) return null;
+    await ensureDb();
+    const { rows } = await sql`
+        SELECT id, order_id, payment_id, wish_id, plan, region, COALESCE(country, '') AS country,
+               currency, amount_subunits, amount_display, surface, who, status, is_test,
+               payment_method, keep_until
+        FROM vault_orders
+        WHERE order_id = ${orderId}
+        LIMIT 1
+    `;
+    if (rows.length === 0) return null;
+    const r = rows[0];
+    return {
+        id: Number(r.id),
+        orderId: String(r.order_id),
+        paymentId: r.payment_id ? String(r.payment_id) : null,
+        wishId: String(r.wish_id),
+        plan: (r.plan === "1y" ? "1y" : "30d") as VaultPlanId,
+        region: (r.region === "IN" || r.region === "GB" ? r.region : "GLOBAL") as VaultRegion,
+        country: String(r.country || ""),
+        currency: String(r.currency),
+        amountSubunits: Number(r.amount_subunits || 0),
+        amountDisplay: Number(r.amount_display || 0),
+        surface: String(r.surface || "finish") as VaultSurface,
+        who: String(r.who || "creator"),
+        status: (r.status === "paid" || r.status === "failed" ? r.status : "created"),
+        isTest: Boolean(r.is_test),
+        paymentMethod: r.payment_method ? String(r.payment_method) : null,
+        keepUntil: r.keep_until ? new Date(String(r.keep_until)).toISOString() : null,
+    };
+}
+
+export async function findRecentPendingVaultOrder(wishId: string): Promise<VaultOrderRecord | null> {
+    if (!/^[a-f0-9]{6,10}$/.test(wishId)) return null;
+    await ensureDb();
+    const { rows } = await sql`
+        SELECT id, order_id, payment_id, wish_id, plan, region, COALESCE(country, '') AS country,
+               currency, amount_subunits, amount_display, surface, who, status, is_test,
+               payment_method, keep_until
+        FROM vault_orders
+        WHERE wish_id = ${wishId}
+          AND status = 'created'
+          AND created_at >= NOW() - INTERVAL '45 minutes'
+        ORDER BY id DESC
+        LIMIT 1
+    `;
+    if (rows.length === 0) return null;
+    const r = rows[0];
+    return {
+        id: Number(r.id),
+        orderId: String(r.order_id),
+        paymentId: r.payment_id ? String(r.payment_id) : null,
+        wishId: String(r.wish_id),
+        plan: (r.plan === "1y" ? "1y" : "30d") as VaultPlanId,
+        region: (r.region === "IN" || r.region === "GB" ? r.region : "GLOBAL") as VaultRegion,
+        country: String(r.country || ""),
+        currency: String(r.currency),
+        amountSubunits: Number(r.amount_subunits || 0),
+        amountDisplay: Number(r.amount_display || 0),
+        surface: String(r.surface || "finish") as VaultSurface,
+        who: String(r.who || "creator"),
+        status: "created",
+        isTest: Boolean(r.is_test),
+        paymentMethod: null,
+        keepUntil: null,
+    };
+}
+
+/**
+ * Idempotently unlocks Memory Vault for a verified Razorpay payment.
+ * Safe to call simultaneously from both `/api/razorpay/verify` and `/api/razorpay/webhook`.
+ */
+export async function fulfillPaidVaultOrder(input: {
+    orderId: string;
+    paymentId: string;
+    paymentMethod?: string | null;
+}): Promise<({ status: "paid" | "already_paid" } & VaultStatusResult) | { status: "order_not_found" }> {
+    await ensureDb();
+    const order = await getVaultOrderByOrderId(input.orderId);
+    if (!order) {
+        return { status: "order_not_found" };
+    }
+
+    if (order.status === "paid") {
+        const st = await getVaultStatus(order.wishId);
+        return { status: "already_paid", ...st };
+    }
+
+    const days = order.plan === "1y" ? 365 : 30;
+    const methodClean = input.paymentMethod ? input.paymentMethod.slice(0, 32) : null;
+
+    // Atomically transition created -> paid so concurrent verify + webhook never double-extend
+    const claimOrder = await sql`
+        UPDATE vault_orders
+        SET status = 'paid',
+            payment_id = ${input.paymentId},
+            payment_method = COALESCE(${methodClean}, payment_method),
+            paid_at = NOW()
+        WHERE order_id = ${input.orderId} AND status <> 'paid'
+        RETURNING wish_id, plan, region, country, currency, amount_display, surface, who, is_test
+    `;
+
+    if (claimOrder.rows.length === 0) {
+        const st = await getVaultStatus(order.wishId);
+        return { status: "already_paid", ...st };
+    }
+
+    const wishUpd = await sql`
+        UPDATE wishes
+        SET keep_until = GREATEST(COALESCE(keep_until, NOW()), NOW()) + (${days}::int * INTERVAL '1 day'),
+            vault_plan = CASE WHEN vault_plan = '1y' OR ${order.plan} = '1y' THEN '1y' ELSE ${order.plan} END
+        WHERE id = ${order.wishId}
+        RETURNING keep_until, vault_plan
+    `;
+
+    const unlockedUntil = wishUpd.rows[0]?.keep_until
+        ? new Date(String(wishUpd.rows[0].keep_until)).toISOString()
+        : new Date(Date.now() + days * 86_400_000).toISOString();
+
+    await sql`
+        UPDATE vault_orders
+        SET keep_until = ${unlockedUntil}::timestamptz
+        WHERE order_id = ${input.orderId}
+    `;
+
+    // For real LIVE paid orders (not rzp_test_), also mirror into vault_claims with is_free_spot = FALSE
+    if (!order.isTest) {
+        await sql`
+            INSERT INTO vault_claims (
+                wish_id, plan, region, country, currency, listed_price, surface, who, is_free_spot, spot_number, keep_until
+            )
+            VALUES (
+                ${order.wishId},
+                ${order.plan},
+                ${order.region},
+                ${order.country.slice(0, 8) || null},
+                ${order.currency},
+                ${order.amountDisplay},
+                ${order.surface},
+                ${order.who},
+                FALSE,
+                NULL,
+                ${unlockedUntil}::timestamptz
+            )
+            ON CONFLICT (wish_id) DO UPDATE
+            SET plan = CASE WHEN vault_claims.plan = '1y' OR EXCLUDED.plan = '1y' THEN '1y' ELSE EXCLUDED.plan END,
+                currency = EXCLUDED.currency,
+                listed_price = EXCLUDED.listed_price,
+                keep_until = EXCLUDED.keep_until
+        `;
+    }
+
+    // Record privacy-safe analytics event
+    try {
+        await ensureAnalytics();
+        const evName = order.isTest ? "vault_test_paid" : "vault_paid";
+        const propsJson = JSON.stringify({
+            plan: order.plan,
+            currency: order.currency,
+            amount: order.amountDisplay,
+            region: order.region,
+            surface: order.surface,
+            method: methodClean || "razorpay",
+        });
+        await sql`
+            INSERT INTO site_events (name, path, wish_id, country, props)
+            VALUES (${evName}, ${`/wish/${order.wishId}`}, ${order.wishId}, ${order.country || null}, ${propsJson}::jsonb)
+        `;
+    } catch {
+        // ignore non-critical analytics write error
+    }
+
+    const freshStatus = await getVaultStatus(order.wishId);
+    return { status: "paid", ...freshStatus };
 }
 
 export async function claimVaultSpot(input: {
@@ -956,6 +1259,7 @@ export async function claimVaultSpot(input: {
                 savedPlan: claimedRow.plan as VaultPlanId,
                 keepUntil: new Date(String(claimedRow.keep_until)).toISOString(),
                 spotNumber: Number(claimedRow.spot_number),
+                savedVia: "free_spot",
             };
         }
     }

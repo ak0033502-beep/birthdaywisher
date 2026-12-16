@@ -1,6 +1,7 @@
 export type VaultRegion = "IN" | "GB" | "GLOBAL";
 export type VaultPlanId = "30d" | "1y";
 export type VaultSurface = "finish" | "game_finish" | "finale" | "dashboard";
+export type VaultCurrency = "INR" | "GBP" | "USD";
 
 export const VAULT_FREE_LIMIT = 200;
 
@@ -8,17 +9,24 @@ export interface VaultPlanOffer {
     id: VaultPlanId;
     label: string;
     days: number;
-    currency: "INR" | "GBP" | "USD";
+    currency: VaultCurrency;
     price: number;
+    /** Exact Razorpay subunit integer (paise / pence / cents) */
+    amountSubunits: number;
+    /** Fallback INR subunit amount if an account's international currency settlement is still pending review */
+    fallbackInrSubunits: number;
+    fallbackInrPrice: number;
     displayPrice: string;
     badge?: string;
 }
 
 export interface VaultRegionConfig {
     region: VaultRegion;
-    currency: "INR" | "GBP" | "USD";
+    currency: VaultCurrency;
     title: string;
     subtext: string;
+    paidSuccessTitle: string;
+    paidSuccessNote: string;
     freeGiftTitle: string;
     freeGiftNote: string;
     plans: [VaultPlanOffer, VaultPlanOffer];
@@ -46,32 +54,46 @@ export function resolveVaultRegion(countryHeader?: string | null, tzHint?: strin
     return { region: "GLOBAL", country: "US" };
 }
 
+export function formatVaultPrice(currency: VaultCurrency | string, price: number): string {
+    if (currency === "INR") return `₹${Math.round(price)}`;
+    if (currency === "GBP") return `£${price.toFixed(2)}`;
+    return `$${price.toFixed(2)}`;
+}
+
 export function getVaultRegionConfig(region: VaultRegion): VaultRegionConfig {
     if (region === "IN") {
         return {
             region: "IN",
             currency: "INR",
             title: "Keep This Wish Alive",
-            subtext: "Save your photos, voice note & link so they stay safe. Costs less than a cup of chai ☕",
+            subtext: "Save your photos, voice note & magic link so they don't disappear after 10 hours. Instant UPI & Card unlock.",
+            paidSuccessTitle: "Memory Vault Unlocked!",
+            paidSuccessNote: "Your photos, voice note & surprise link are safely locked in Memory Vault.",
             freeGiftTitle: "Surprise! Unlocked 100% FREE for You!",
-            freeGiftNote: "You didn't have to pay ₹1 — our first 200 early users get Memory Vault free!",
+            freeGiftNote: "You didn't have to pay ₹1 — our early supporters received Memory Vault free!",
             plans: [
                 {
                     id: "30d",
                     label: "30 Days",
                     days: 30,
                     currency: "INR",
-                    price: 9,
-                    displayPrice: "₹9",
+                    price: 49,
+                    amountSubunits: 4900,
+                    fallbackInrSubunits: 4900,
+                    fallbackInrPrice: 49,
+                    displayPrice: "₹49",
                 },
                 {
                     id: "1y",
                     label: "1 Full Year",
                     days: 365,
                     currency: "INR",
-                    price: 19,
-                    displayPrice: "₹19",
-                    badge: "Best Value",
+                    price: 149,
+                    amountSubunits: 14900,
+                    fallbackInrSubunits: 14900,
+                    fallbackInrPrice: 149,
+                    displayPrice: "₹149",
+                    badge: "Best Value · Save 75%",
                 },
             ],
         };
@@ -82,26 +104,34 @@ export function getVaultRegionConfig(region: VaultRegion): VaultRegionConfig {
             region: "GB",
             currency: "GBP",
             title: "Keep This Wish Alive",
-            subtext: "Save your photos, voice note & link so you can revisit anytime. Less than a paper card!",
+            subtext: "Save your photos, voice note & magic link so you can revisit anytime. Costs less than a paper card!",
+            paidSuccessTitle: "Memory Vault Unlocked!",
+            paidSuccessNote: "Your photos, voice note & surprise link are safely locked in Memory Vault.",
             freeGiftTitle: "Surprise! Unlocked 100% FREE for You!",
-            freeGiftNote: "You paid £0 today — our first 200 early supporters get Memory Vault free!",
+            freeGiftNote: "You paid £0 today — our early supporters received Memory Vault free!",
             plans: [
                 {
                     id: "30d",
                     label: "30 Days",
                     days: 30,
                     currency: "GBP",
-                    price: 1.49,
-                    displayPrice: "£1.49",
+                    price: 1.99,
+                    amountSubunits: 199,
+                    fallbackInrSubunits: 21000,
+                    fallbackInrPrice: 210,
+                    displayPrice: "£1.99",
                 },
                 {
                     id: "1y",
                     label: "1 Full Year",
                     days: 365,
                     currency: "GBP",
-                    price: 2.99,
-                    displayPrice: "£2.99",
-                    badge: "Most Popular",
+                    price: 3.99,
+                    amountSubunits: 399,
+                    fallbackInrSubunits: 42000,
+                    fallbackInrPrice: 420,
+                    displayPrice: "£3.99",
+                    badge: "Best Value",
                 },
             ],
         };
@@ -111,26 +141,34 @@ export function getVaultRegionConfig(region: VaultRegion): VaultRegionConfig {
         region: "GLOBAL",
         currency: "USD",
         title: "Keep This Wish Alive",
-        subtext: "Save your photos, voice note & link so you can revisit anytime. Less than a paper card!",
+        subtext: "Save your photos, voice note & magic link so you can revisit anytime. Costs less than a paper card!",
+        paidSuccessTitle: "Memory Vault Unlocked!",
+        paidSuccessNote: "Your photos, voice note & surprise link are safely locked in Memory Vault.",
         freeGiftTitle: "Surprise! Unlocked 100% FREE for You!",
-        freeGiftNote: "You paid $0 today — our first 200 early supporters get Memory Vault free!",
+        freeGiftNote: "You paid $0 today — our early supporters received Memory Vault free!",
         plans: [
             {
                 id: "30d",
                 label: "30 Days",
                 days: 30,
                 currency: "USD",
-                price: 1.99,
-                displayPrice: "$1.99",
+                price: 2.49,
+                amountSubunits: 249,
+                fallbackInrSubunits: 21000,
+                fallbackInrPrice: 210,
+                displayPrice: "$2.49",
             },
             {
                 id: "1y",
                 label: "1 Full Year",
                 days: 365,
                 currency: "USD",
-                price: 3.99,
-                displayPrice: "$3.99",
-                badge: "Most Popular",
+                price: 4.99,
+                amountSubunits: 499,
+                fallbackInrSubunits: 42000,
+                fallbackInrPrice: 420,
+                displayPrice: "$4.99",
+                badge: "Best Value",
             },
         ],
     };

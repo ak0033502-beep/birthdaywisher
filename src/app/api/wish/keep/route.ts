@@ -1,6 +1,18 @@
 import { NextResponse } from "next/server";
-import { claimVaultSpot, getVaultStatus } from "@/lib/db";
+import {
+    claimVaultSpot,
+    findRecentPendingVaultOrder,
+    fulfillPaidVaultOrder,
+    getVaultStatus,
+} from "@/lib/db";
 import { isAdmin } from "@/lib/adminAuth";
+import {
+    getRazorpayKeyMode,
+    getVaultCheckoutPolicy,
+    isRazorpayConfigured,
+    reconcileRazorpayOrderPayment,
+    shouldUseRazorpayForRegion,
+} from "@/lib/razorpay";
 import {
     checkMemoryRateLimit,
     checkPersistentRateLimit,
@@ -64,11 +76,36 @@ export async function GET(req: Request) {
 
         const { region, country } = resolveVaultRegion(countryHeader, tz);
         const config = getVaultRegionConfig(region);
-        const status = await getVaultStatus(wishId || undefined);
+        const policy = await getVaultCheckoutPolicy();
+        const rzpActiveForRegion = shouldUseRazorpayForRegion(region, policy.internationalPaidEnabled);
+        const razorpayMode = getRazorpayKeyMode();
+
+        let status = await getVaultStatus(wishId || undefined);
+
+        // Mobile UPI app-switch safety net: if wish isn't unlocked yet, check if a recent Razorpay order was paid
+        if (!status.wishSaved && rzpActiveForRegion && /^[a-f0-9]{6,10}$/.test(wishId)) {
+            const pending = await findRecentPendingVaultOrder(wishId);
+            if (pending) {
+                const rec = await reconcileRazorpayOrderPayment(pending.orderId, pending.amountSubunits);
+                if (rec.paid) {
+                    const fulfilled = await fulfillPaidVaultOrder({
+                        orderId: pending.orderId,
+                        paymentId: rec.paymentId,
+                        paymentMethod: rec.method,
+                    });
+                    if (fulfilled.status !== "order_not_found") {
+                        status = fulfilled;
+                    }
+                }
+            }
+        }
 
         return NextResponse.json(
             {
                 ...status,
+                checkoutMode: rzpActiveForRegion ? "razorpay" : "free_gift",
+                internationalPaidEnabled: policy.internationalPaidEnabled,
+                razorpayMode,
                 isTestMode,
                 region,
                 country,
@@ -119,13 +156,23 @@ export async function POST(req: Request) {
             return NextResponse.json({ error: "Invalid request parameters" }, { status: 400, headers: NO_STORE_HEADERS });
         }
 
-        const isTestMode = await detectTestOrAdminMode(req);
+        const [isTestMode, policy] = await Promise.all([
+            detectTestOrAdminMode(req),
+            getVaultCheckoutPolicy(),
+        ]);
         const devCountry = isTestMode && typeof body.previewCountry === "string" ? body.previewCountry : null;
         const countryHeader = devCountry || req.headers.get("x-vercel-ip-country");
         const { region, country } = resolveVaultRegion(countryHeader, tz);
         const config = getVaultRegionConfig(region);
 
-        // Localhost / Admin safety guard: NEVER consume any of the 200 real user spots during testing!
+        // Security gate: regions with paid Razorpay active (e.g. India IN) cannot claim free spots
+        if (shouldUseRazorpayForRegion(region, policy.internationalPaidEnabled)) {
+            return NextResponse.json(
+                { error: "Please complete payment via Razorpay checkout to unlock Memory Vault." },
+                { status: 402, headers: NO_STORE_HEADERS },
+            );
+        }
+
         if (isTestMode) {
             const cur = await getVaultStatus();
             const planOffer = config.plans.find((p) => p.id === plan) ?? config.plans[1];
@@ -133,6 +180,8 @@ export async function POST(req: Request) {
             return NextResponse.json(
                 {
                     status: "claimed",
+                    checkoutMode: "free_gift",
+                    razorpayMode: "unconfigured",
                     isTestMode: true,
                     totalSpots: cur.totalSpots,
                     claimedSpots: cur.claimedSpots,
@@ -141,6 +190,7 @@ export async function POST(req: Request) {
                     savedPlan: planOffer.id,
                     keepUntil: simKeepUntil,
                     spotNumber: null,
+                    savedVia: "free_spot",
                     region,
                     country,
                     config,
@@ -164,6 +214,8 @@ export async function POST(req: Request) {
         return NextResponse.json(
             {
                 ...result,
+                checkoutMode: "free_gift",
+                razorpayMode: "unconfigured",
                 isTestMode: false,
                 region,
                 country,

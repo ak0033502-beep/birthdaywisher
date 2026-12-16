@@ -227,10 +227,89 @@ html[data-party="night"] .mv-party .mv-live-pill,
     line-height: 1.1;
 }
 
+.mv-plan-once {
+    font-size: 11px;
+    font-weight: 700;
+    opacity: 0.78;
+}
+
 .mv-plan-cta {
     font-size: 12px;
     font-weight: 800;
     opacity: 0.94;
+}
+
+.mv-test-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 800;
+    background: rgba(124, 92, 255, 0.14);
+    color: #7c5cff;
+    border: 1px solid rgba(124, 92, 255, 0.32);
+}
+
+.mv-dark .mv-test-pill {
+    background: rgba(124, 92, 255, 0.28);
+    color: #e0d7ff;
+}
+
+.mv-trust-note {
+    margin: 11px 0 0;
+    font-size: 11.5px;
+    font-weight: 700;
+    line-height: 1.4;
+    opacity: 0.8;
+    text-align: center;
+}
+
+.mv-saved-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-top: 6px;
+}
+
+.mv-wa-receipt {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 14px;
+    border-radius: 999px;
+    background: #16a34a;
+    color: #ffffff;
+    font-size: 12.5px;
+    font-weight: 800;
+    text-decoration: none;
+    transition: transform 0.15s ease, opacity 0.15s ease;
+}
+
+.mv-wa-receipt:hover {
+    transform: translateY(-1px);
+    opacity: 0.95;
+}
+
+.mv-upgrade-btn {
+    display: inline-flex;
+    align-items: center;
+    padding: 8px 13px;
+    border-radius: 999px;
+    background: transparent;
+    color: inherit;
+    border: 1.5px solid rgba(255, 92, 138, 0.45);
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 800;
+    cursor: pointer;
+    transition: background-color 0.15s ease;
+}
+
+.mv-upgrade-btn:hover:not(:disabled) {
+    background: rgba(255, 92, 138, 0.12);
 }
 
 /* Saved / Unlocked state */

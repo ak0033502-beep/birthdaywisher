@@ -42,7 +42,7 @@ import {
 import { HeatmapExplorer, InteractiveLineChart, SessionStoryExplorer } from "@/components/admin/BehaviorClient";
 import { AdminPeriodBar, CleanupButton, DeleteWishForm, HealthCheck, IndexNowButton, LogoutButton, RevokeAllButton } from "@/components/admin/AdminClient";
 import { CuppyEngineMonitor, CuppyPlayground, CuppySwitchboard } from "@/components/admin/CuppyAdminClient";
-import { toggleReviewAction } from "./actions";
+import { toggleInternationalVaultAction, toggleReviewAction } from "./actions";
 import { BLOCKS } from "@/blocks/registry";
 
 export const dynamic = "force-dynamic";
@@ -328,10 +328,20 @@ async function OverviewTab({ period }: { period: AdminPeriod }) {
                         tone="quota"
                     />
                     <GaugeMeter
-                        title="Memory Vault Spots"
-                        valueLabel={`${vault.claimed} / ${vault.totalSpots}`}
-                        subLabel={`${vault.spotsLeft} free launch spots left · ${fmt(vault.cardViews)} card views`}
-                        ratio={vault.claimed / Math.max(1, vault.totalSpots)}
+                        title="Memory Vault & Razorpay"
+                        valueLabel={
+                            vault.livePaidTotal > 0
+                                ? `${fmt(vault.livePaidTotal)} paid`
+                                : `${vault.claimed} early + ${vault.testPaidTotal} test`
+                        }
+                        subLabel={
+                            vault.razorpayMode === "live"
+                                ? `🟢 LIVE Razorpay · ₹${vault.liveInrRevenue.toFixed(0)} · $${vault.liveUsdRevenue.toFixed(2)} · £${vault.liveGbpRevenue.toFixed(2)}`
+                                : vault.razorpayMode === "test"
+                                    ? `🧪 TEST Razorpay Active · ${fmt(vault.cardViews)} card views`
+                                    : `⏸️ Free-Spot Fallback (${vault.spotsLeft} left)`
+                        }
+                        ratio={Math.min(1, (vault.livePaidTotal + vault.claimed) / Math.max(1, vault.totalSpots))}
                         tone="growth"
                     />
                     <GaugeMeter
@@ -493,49 +503,154 @@ async function OverviewTab({ period }: { period: AdminPeriod }) {
             </Card>
 
             <Card
-                title={`💰 Memory Vault Willingness-to-Pay Test — ${vault.claimed} / ${vault.totalSpots} Paid-Intent Clicks (${vault.spotsLeft} Free Gifts Left)`}
-                sub="Users see ONLY real prices (₹9 / ₹19 in India · $1.99 / $3.99 Global · £1.49 / £2.99 UK) — FREE surprise appears only AFTER they click to buy!"
+                title={`💰 Memory Vault Revenue & Razorpay Checkout (${
+                    vault.razorpayMode === "live"
+                        ? "🟢 LIVE MODE"
+                        : vault.razorpayMode === "test"
+                            ? "🧪 TEST MODE"
+                            : "⏸️ FREE-GIFT STANDBY"
+                }) — ${fmt(vault.livePaidTotal)} Live Paid · ${fmt(vault.claimed)} Early Free`}
+                sub="Locked Pricing: India ₹49 (30d) / ₹149 (1y) · Global $2.49 (30d) / $4.99 (1y) · UK £1.99 (30d) / £3.99 (1y). Test-mode verifications are separated from live revenue."
                 wide
             >
-                <div style={{ marginBottom: 14 }}>
-                    <div style={{ height: 10, borderRadius: 999, background: "rgba(255,255,255,0.08)", overflow: "hidden" }}>
-                        <div
-                            style={{
-                                width: `${Math.min(100, Math.round((vault.claimed / vault.totalSpots) * 100))}%`,
-                                height: "100%",
-                                borderRadius: 999,
-                                background: "linear-gradient(90deg, #2ED8B6, #FF5C8A)",
-                            }}
-                        />
-                    </div>
+                <div className="adm-kpis adm-kpis-4" style={{ marginBottom: 14 }}>
+                    <Kpi
+                        label="All-Time Live Revenue"
+                        value={`₹${vault.liveInrRevenue.toFixed(0)}`}
+                        hint={`+ $${vault.liveUsdRevenue.toFixed(2)} USD · £${vault.liveGbpRevenue.toFixed(2)} GBP`}
+                    />
+                    <Kpi
+                        label={`Revenue (${period.label})`}
+                        value={`₹${vault.periodInrRevenue.toFixed(0)}`}
+                        hint={`${fmt(vault.periodPaid)} paid · $${vault.periodUsdRevenue.toFixed(2)} · £${vault.periodGbpRevenue.toFixed(2)}`}
+                    />
+                    <Kpi
+                        label={`Checkout Funnel (${period.label})`}
+                        value={`${fmt(vault.cardViews)} → ${fmt(vault.checkoutOpens)} → ${fmt(vault.periodPaid)}`}
+                        hint="Views → Modal Opened → Paid"
+                    />
+                    <Kpi
+                        label="Gateway Status"
+                        value={
+                            vault.razorpayMode === "live"
+                                ? "🟢 Live Keys"
+                                : vault.razorpayMode === "test"
+                                    ? "🧪 Test Keys"
+                                    : "⏸️ Unset"
+                        }
+                        hint={`${fmt(vault.testPaidTotal)} test payments verified`}
+                    />
                 </div>
+
                 <div className="adm-grid">
                     <ul className="adm-facts">
-                        <li><span>Free launch spots left</span><b>{vault.spotsLeft} / {vault.totalSpots}</b></li>
-                        <li><span>Card views ({period.label}) → Claims</span><b>{vault.cardViews} views → {vault.periodClaimed} ({vault.cardViews ? pct(vault.periodClaimed / vault.cardViews) : "—"})</b></li>
-                        <li><span>Listed value unlocked</span><b>₹{vault.inrValue.toFixed(0)} · ${vault.usdValue.toFixed(2)} · £{vault.gbpValue.toFixed(2)}</b></li>
-                        <li><span>Post-200 paid clicks</span><b>{fmt(vault.post200Clicks)}</b></li>
+                        <li>
+                            <span>🇮🇳 India Checkout (INR)</span>
+                            <b>
+                                {vault.razorpayMode === "live"
+                                    ? "🟢 Live Razorpay Paid (₹49 / ₹149)"
+                                    : vault.razorpayMode === "test"
+                                        ? "🧪 Razorpay Test Paid (₹49 / ₹149)"
+                                        : `⏸️ Free-Spot Fallback (${vault.spotsLeft}/${vault.totalSpots} left)`}
+                            </b>
+                        </li>
+                        <li>
+                            <span>🌍 International (USD / GBP)</span>
+                            <b style={{ display: "inline-flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                                <span>
+                                    {vault.internationalPaidEnabled && vault.razorpayMode !== "unconfigured"
+                                        ? "💳 Paid Razorpay ($2.49/$4.99 · £1.99/£3.99)"
+                                        : `🎁 Free Early Claim (${vault.spotsLeft}/${vault.totalSpots} spots left)`}
+                                </span>
+                                <form action={toggleInternationalVaultAction} style={{ display: "inline" }}>
+                                    <input
+                                        type="hidden"
+                                        name="enable"
+                                        value={vault.internationalPaidEnabled ? "0" : "1"}
+                                    />
+                                    <button type="submit" className="adm-btn sm ghost">
+                                        {vault.internationalPaidEnabled
+                                            ? "Switch to Free Claim"
+                                            : "Switch to Paid Razorpay"}
+                                    </button>
+                                </form>
+                            </b>
+                        </li>
+                        <li>
+                            <span>Live Paid Orders (All-Time)</span>
+                            <b>{fmt(vault.livePaidTotal)} orders</b>
+                        </li>
+                        <li>
+                            <span>Early Free Supporters</span>
+                            <b>
+                                {vault.claimed} / {vault.totalSpots} free spots claimed (₹{vault.inrValue.toFixed(0)} · ${vault.usdValue.toFixed(2)} · £{vault.gbpValue.toFixed(2)})
+                            </b>
+                        </li>
+                        <li>
+                            <span>Test Mode Verifications</span>
+                            <b>{fmt(vault.testPaidTotal)} simulated test checkouts</b>
+                        </li>
                     </ul>
                     <div>
                         {vault.plans.length > 0 ? (
                             <>
-                                <p style={{ margin: "0 0 6px", fontSize: 12, opacity: 0.7 }}>Chosen Plan &amp; Region Breakdown</p>
+                                <p style={{ margin: "0 0 6px", fontSize: 12, opacity: 0.7 }}>Vault Plan, Region &amp; Screen Split</p>
                                 <Bars items={[...vault.plans, ...vault.regions, ...vault.who]} />
                             </>
                         ) : (
-                            <p className="adm-empty">Waiting for the first user to claim 1 of the 200 free spots.</p>
+                            <p className="adm-empty">Waiting for Memory Vault orders.</p>
                         )}
                     </div>
                 </div>
+
+                {vault.recentOrders.length > 0 && (
+                    <div style={{ marginTop: 18 }}>
+                        <p style={{ margin: "0 0 8px", fontSize: 12, fontWeight: 700, opacity: 0.85 }}>
+                            Razorpay Verified Orders (Latest {vault.recentOrders.length} — Live &amp; Test)
+                        </p>
+                        <Table
+                            head={["Mode", "Order / Payment ID", "Wish ID", "Plan & Paid", "Method · Screen", "Paid At", "Saved Until", "Preview"]}
+                            rows={vault.recentOrders.map((o2) => [
+                                <span key="m" className={`adm-tag ${o2.isTest ? "warn" : "good"}`}>
+                                    {o2.isTest ? "🧪 TEST" : "🟢 LIVE"}
+                                </span>,
+                                <span key="ord">
+                                    <code>{o2.orderId}</code>
+                                    {o2.paymentId ? <small style={{ display: "block", opacity: 0.7 }}>{o2.paymentId}</small> : null}
+                                </span>,
+                                <code key="w">{o2.wishId}</code>,
+                                `${o2.plan === "1y" ? "1 Year" : "30 Days"} · ${
+                                    o2.currency === "INR"
+                                        ? `₹${o2.amount.toFixed(0)}`
+                                        : o2.currency === "GBP"
+                                            ? `£${o2.amount.toFixed(2)}`
+                                            : `$${o2.amount.toFixed(2)}`
+                                } (${o2.country || o2.region})`,
+                                `${o2.method.toUpperCase()} · ${o2.who} (${o2.surface})`,
+                                when(o2.paidAt),
+                                when(o2.keepUntil),
+                                o2.stillActive ? (
+                                    <a key="p" href={`/wish/${o2.wishId}`} target="_blank" rel="noopener noreferrer" className="adm-btn sm ghost">
+                                        Open (Read-Only)
+                                    </a>
+                                ) : (
+                                    <span key="exp" style={{ opacity: 0.55 }}>Expired</span>
+                                ),
+                            ])}
+                            empty="No Razorpay orders verified yet."
+                        />
+                    </div>
+                )}
+
                 {vault.recentClaims.length > 0 && (
                     <div style={{ marginTop: 18 }}>
                         <p style={{ margin: "0 0 8px", fontSize: 12, fontWeight: 700, opacity: 0.75 }}>
-                            Claimed Memory Vault Wishes (Latest {vault.recentClaims.length})
+                            Memory Vault Wishes Ledger (Latest {vault.recentClaims.length})
                         </p>
                         <Table
-                            head={["Spot", "Wish ID", "Plan & Price", "Who · Screen", "Claimed At", "Saved Until", "Preview"]}
+                            head={["Type", "Wish ID", "Plan & Price", "Who · Screen", "Unlocked At", "Saved Until", "Preview"]}
                             rows={vault.recentClaims.map((c) => [
-                                <b key="sp">#{c.spot || "—"}</b>,
+                                <b key="sp">{c.isFreeSpot && c.spot ? `🎁 #${c.spot}` : "💳 PAID"}</b>,
                                 <code key="id">{c.wishId}</code>,
                                 `${c.plan === "1y" ? "1 Year" : "30 Days"} · ${c.currency === "INR" ? `₹${c.price}` : c.currency === "GBP" ? `£${c.price.toFixed(2)}` : `$${c.price.toFixed(2)}`} (${c.country || c.region})`,
                                 `${c.who} · ${c.surface}`,
