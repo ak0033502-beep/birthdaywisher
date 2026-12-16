@@ -46,6 +46,16 @@ interface RazorpayOrderApiResponse extends Omit<Partial<VaultApiResponse>, "stat
     error?: string;
 }
 
+interface ReadyRazorpayOrder {
+    orderId: string;
+    keyId: string;
+    razorpayMode: "live" | "test";
+    currency: string;
+    amountSubunits: number;
+    description: string;
+    plan: VaultPlanId;
+}
+
 interface RazorpaySuccessPayload {
     razorpay_payment_id: string;
     razorpay_order_id: string;
@@ -72,33 +82,81 @@ declare global {
 }
 
 let razorpayScriptPromise: Promise<boolean> | null = null;
+let preconnectInjected = false;
+
+function ensureRazorpayPreconnect() {
+    if (preconnectInjected || typeof document === "undefined") return;
+    preconnectInjected = true;
+    for (const origin of ["https://checkout.razorpay.com", "https://api.razorpay.com"]) {
+        const link = document.createElement("link");
+        link.rel = "preconnect";
+        link.href = origin;
+        link.crossOrigin = "anonymous";
+        document.head.appendChild(link);
+    }
+}
 
 function loadRazorpayCheckoutScript(): Promise<boolean> {
     if (typeof window === "undefined") return Promise.resolve(false);
     if (typeof window.Razorpay === "function") return Promise.resolve(true);
     if (razorpayScriptPromise) return razorpayScriptPromise;
 
+    ensureRazorpayPreconnect();
+
     razorpayScriptPromise = new Promise<boolean>((resolve) => {
+        let settled = false;
+        const finish = (ok: boolean) => {
+            if (settled) return;
+            settled = true;
+            if (!ok) razorpayScriptPromise = null;
+            resolve(ok);
+        };
+
+        // 8-second mobile network timeout guard so a stalled cellular socket never hangs forever
+        const timer = window.setTimeout(() => {
+            finish(typeof window.Razorpay === "function");
+        }, 8000);
+
         const existing = document.querySelector<HTMLScriptElement>(
             'script[src="https://checkout.razorpay.com/v1/checkout.js"]',
         );
         if (existing) {
-            existing.addEventListener("load", () => resolve(typeof window.Razorpay === "function"), { once: true });
-            existing.addEventListener("error", () => {
-                razorpayScriptPromise = null;
-                resolve(false);
-            }, { once: true });
+            if (typeof window.Razorpay === "function") {
+                window.clearTimeout(timer);
+                finish(true);
+                return;
+            }
+            existing.addEventListener(
+                "load",
+                () => {
+                    window.clearTimeout(timer);
+                    finish(typeof window.Razorpay === "function");
+                },
+                { once: true },
+            );
+            existing.addEventListener(
+                "error",
+                () => {
+                    window.clearTimeout(timer);
+                    existing.remove();
+                    finish(false);
+                },
+                { once: true },
+            );
             return;
         }
 
         const script = document.createElement("script");
         script.src = "https://checkout.razorpay.com/v1/checkout.js";
         script.async = true;
-        script.onload = () => resolve(typeof window.Razorpay === "function");
+        script.onload = () => {
+            window.clearTimeout(timer);
+            finish(typeof window.Razorpay === "function");
+        };
         script.onerror = () => {
-            razorpayScriptPromise = null;
+            window.clearTimeout(timer);
             script.remove();
-            resolve(false);
+            finish(false);
         };
         document.body.appendChild(script);
     });
@@ -127,9 +185,15 @@ export function KeepAliveCard({
     const [errorMsg, setErrorMsg] = useState("");
     const [tick, setTick] = useState(false);
 
+    const cardRef = useRef<HTMLElement | null>(null);
     const prevSpotsRef = useRef<number | null>(null);
     const trackedViewRef = useRef(false);
     const simClaimRef = useRef<{ keepUntil: string; savedPlan: VaultPlanId } | null>(null);
+
+    // Pre-warmed Razorpay orders per plan so iPhone iOS Safari opens `rzp.open()` synchronously in 0ms on the 1st tap!
+    const readyOrdersRef = useRef<Partial<Record<VaultPlanId, ReadyRazorpayOrder>>>({});
+    const inflightOrdersRef = useRef<Partial<Record<VaultPlanId, Promise<RazorpayOrderApiResponse | null>>>>({});
+    const prewarmStartedForWishRef = useRef<string>("");
 
     const getClientHints = useCallback(() => {
         let tz = "";
@@ -162,6 +226,86 @@ export function KeepAliveCard({
             })
             .catch(() => {});
     }, [onSaved]);
+
+    const requestOrder = useCallback(
+        async (plan: VaultPlanId, prewarm: boolean): Promise<RazorpayOrderApiResponse | null> => {
+            if (!wishId) return null;
+            const cached = readyOrdersRef.current[plan];
+            if (cached) {
+                if (!prewarm) {
+                    void fetch("/api/razorpay/order", {
+                        method: "PATCH",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ orderId: cached.orderId }),
+                    }).catch(() => {});
+                }
+                return {
+                    status: "order_created",
+                    ...cached,
+                };
+            }
+
+            const existingInflight = inflightOrdersRef.current[plan];
+            if (existingInflight) {
+                const res = await existingInflight;
+                if (!prewarm && res?.orderId) {
+                    void fetch("/api/razorpay/order", {
+                        method: "PATCH",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ orderId: res.orderId }),
+                    }).catch(() => {});
+                }
+                return res;
+            }
+
+            const { tz, previewCountry, isOwnerBrowser } = getClientHints();
+            const promise = (async (): Promise<RazorpayOrderApiResponse | null> => {
+                try {
+                    const res = await fetch("/api/razorpay/order", {
+                        method: "POST",
+                        headers: {
+                            "Content-Type": "application/json",
+                            ...(isOwnerBrowser ? { "x-bw-owner": "1" } : {}),
+                        },
+                        body: JSON.stringify({
+                            wishId,
+                            plan,
+                            surface,
+                            tz,
+                            prewarm,
+                            ...(previewCountry ? { previewCountry } : {}),
+                        }),
+                    });
+                    const json = (await res.json()) as RazorpayOrderApiResponse;
+                    if (res.ok && json.status === "order_created" && json.orderId && json.keyId && json.amountSubunits) {
+                        readyOrdersRef.current[plan] = {
+                            orderId: json.orderId,
+                            keyId: json.keyId,
+                            razorpayMode: json.razorpayMode || "live",
+                            currency: json.currency || "INR",
+                            amountSubunits: json.amountSubunits,
+                            description:
+                                json.description ||
+                                `Memory Vault (${plan === "1y" ? "1 Full Year" : "30 Days"})`,
+                            plan,
+                        };
+                    }
+                    if (!res.ok) {
+                        return { error: json.error || "Could not start checkout right now." };
+                    }
+                    return json;
+                } catch {
+                    return null;
+                } finally {
+                    delete inflightOrdersRef.current[plan];
+                }
+            })();
+
+            inflightOrdersRef.current[plan] = promise;
+            return promise;
+        },
+        [wishId, surface, getClientHints],
+    );
 
     const fetchStatus = useCallback(async () => {
         if (!wishId) return;
@@ -215,91 +359,77 @@ export function KeepAliveCard({
 
     useEffect(() => {
         if (!wishId) return;
+        readyOrdersRef.current = {};
+        inflightOrdersRef.current = {};
+        prewarmStartedForWishRef.current = "";
         void fetchStatus();
     }, [wishId, fetchStatus]);
 
-    const handleRazorpayCheckout = async (plan: VaultPlanId) => {
-        if (!wishId || !data) return;
-        setClaiming(plan);
-        setErrorMsg("");
+    // Preload `checkout.js` AND pre-warm Razorpay orders as soon as KeepAliveCard is active in Razorpay mode!
+    // This makes `new window.Razorpay(...).open()` run 100% SYNCHRONOUSLY in 0ms on the 1st tap on iPhone Safari!
+    useEffect(() => {
+        if (!wishId || !data || previewOnly) return;
+        if (data.checkoutMode !== "razorpay") return;
 
-        const { tz, previewCountry, isOwnerBrowser } = getClientHints();
-        try {
-            const [scriptLoaded, orderRes] = await Promise.all([
-                loadRazorpayCheckoutScript(),
-                fetch("/api/razorpay/order", {
-                    method: "POST",
-                    headers: {
-                        "Content-Type": "application/json",
-                        ...(isOwnerBrowser ? { "x-bw-owner": "1" } : {}),
-                    },
-                    body: JSON.stringify({
-                        wishId,
-                        plan,
-                        surface,
-                        tz,
-                        ...(previewCountry ? { previewCountry } : {}),
-                    }),
-                }),
-            ]);
+        // If wish is saved for 1y already, no checkout needed; if saved for 30d, only 1y upgrade might be tapped
+        if (data.wishSaved && data.savedPlan === "1y") return;
 
-            const orderJson = (await orderRes.json()) as RazorpayOrderApiResponse;
-            if (!orderRes.ok) {
-                setErrorMsg(orderJson.error || "Could not start checkout right now. Please try again.");
-                setClaiming(null);
-                return;
+        void loadRazorpayCheckoutScript();
+
+        const prewarmKey = `${wishId}:${data.region}:${data.wishSaved ? "upg" : "full"}`;
+        if (prewarmStartedForWishRef.current === prewarmKey) return;
+
+        const runPrewarm = () => {
+            if (prewarmStartedForWishRef.current === prewarmKey) return;
+            prewarmStartedForWishRef.current = prewarmKey;
+            if (data.wishSaved && data.savedPlan === "30d") {
+                void requestOrder("1y", true);
+            } else {
+                void requestOrder("1y", true);
+                void requestOrder("30d", true);
             }
+        };
 
-            if (orderJson.status === "already_saved" && orderJson.keepUntil) {
-                setData((prev) =>
-                    prev
-                        ? {
-                              ...prev,
-                              wishSaved: true,
-                              keepUntil: orderJson.keepUntil ?? prev.keepUntil,
-                              savedPlan: orderJson.savedPlan ?? plan,
-                              savedVia: orderJson.savedVia ?? prev.savedVia,
-                          }
-                        : prev,
-                );
-                celebrateUnlock(orderJson.keepUntil, orderJson.savedPlan || plan);
-                setClaiming(null);
-                return;
-            }
+        // Pre-warm immediately when card enters or approaches viewport (or after 350ms fallback)
+        const el = cardRef.current;
+        if (typeof IntersectionObserver === "function" && el) {
+            const io = new IntersectionObserver(
+                (entries) => {
+                    if (entries.some((e) => e.isIntersecting)) {
+                        io.disconnect();
+                        runPrewarm();
+                    }
+                },
+                { rootMargin: "280px" },
+            );
+            io.observe(el);
+            const fallbackTimer = window.setTimeout(() => {
+                io.disconnect();
+                runPrewarm();
+            }, 900);
+            return () => {
+                io.disconnect();
+                window.clearTimeout(fallbackTimer);
+            };
+        }
 
-            if (!scriptLoaded || typeof window.Razorpay !== "function") {
-                setErrorMsg("Payment window could not load. Please check your connection or ad-blocker and tap again.");
-                setClaiming(null);
-                return;
-            }
+        const t = window.setTimeout(runPrewarm, 250);
+        return () => window.clearTimeout(t);
+    }, [wishId, data, previewOnly, requestOrder]);
 
-            if (!orderJson.orderId || !orderJson.keyId) {
-                setErrorMsg("Payment order could not be created. Please tap once more.");
-                setClaiming(null);
-                return;
-            }
-
-            if (!data.isTestMode) {
-                track(
-                    "vault_checkout_open",
-                    {
-                        plan,
-                        region: data.region,
-                        currency: orderJson.currency || data.config.currency,
-                        surface,
-                    },
-                    wishId,
-                );
-            }
+    const openRazorpayInstanceSynchronously = useCallback(
+        (plan: VaultPlanId, readyOrder: ReadyRazorpayOrder, currentData: VaultApiResponse) => {
+            if (!wishId || typeof window.Razorpay !== "function") return false;
+            const { isOwnerBrowser } = getClientHints();
 
             const rzp = new window.Razorpay({
-                key: orderJson.keyId,
-                amount: orderJson.amountSubunits,
-                currency: orderJson.currency || data.config.currency,
+                key: readyOrder.keyId,
+                amount: readyOrder.amountSubunits,
+                currency: readyOrder.currency || currentData.config.currency,
                 name: "BirthdayWisher.fun",
                 image: "https://www.birthdaywisher.fun/favicon-192x192.png",
-                description: orderJson.description || `Memory Vault (${plan === "1y" ? "1 Full Year" : "30 Days"})`,
-                order_id: orderJson.orderId,
+                description: readyOrder.description,
+                order_id: readyOrder.orderId,
                 theme: {
                     color: "#FF5C8A",
                     backdrop_color: "rgba(20, 14, 38, 0.72)",
@@ -312,14 +442,15 @@ export function KeepAliveCard({
                     confirm_close: false,
                     ondismiss: () => {
                         setClaiming(null);
-                        if (!data.isTestMode) {
-                            track("vault_checkout_dismiss", { plan, region: data.region, surface }, wishId);
+                        if (!currentData.isTestMode) {
+                            track("vault_checkout_dismiss", { plan, region: currentData.region, surface }, wishId);
                         }
                     },
                 },
                 handler: async (paymentResp: RazorpaySuccessPayload) => {
                     setVerifying(true);
                     setErrorMsg("");
+                    delete readyOrdersRef.current[plan];
                     try {
                         const verifyRes = await fetch("/api/razorpay/verify", {
                             method: "POST",
@@ -358,11 +489,101 @@ export function KeepAliveCard({
             });
 
             rzp.on("payment.failed", (failResp: RazorpayFailurePayload) => {
-                const desc = failResp?.error?.description || "Payment did not complete. You can retry with UPI or Card.";
+                const desc =
+                    failResp?.error?.description ||
+                    "Payment did not complete. You can retry with UPI or Card.";
                 setErrorMsg(desc);
             });
 
+            // Synchronous call preserves iOS Safari's transient user activation token!
             rzp.open();
+
+            // Non-blocking background telemetry & prewarm->created status promotion
+            void fetch("/api/razorpay/order", {
+                method: "PATCH",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ orderId: readyOrder.orderId }),
+            }).catch(() => {});
+
+            if (!currentData.isTestMode) {
+                track(
+                    "vault_checkout_open",
+                    {
+                        plan,
+                        region: currentData.region,
+                        currency: readyOrder.currency,
+                        surface,
+                    },
+                    wishId,
+                );
+            }
+
+            return true;
+        },
+        [wishId, surface, getClientHints, fetchStatus, celebrateUnlock],
+    );
+
+    const handleRazorpayCheckout = async (plan: VaultPlanId) => {
+        if (!wishId || !data) return;
+        setErrorMsg("");
+
+        // 1. ULTRA-FAST SYNCHRONOUS 0ms PATH (1st tap on iPhone Safari / Android Chrome!)
+        const prewarmed = readyOrdersRef.current[plan];
+        if (prewarmed && typeof window.Razorpay === "function") {
+            setClaiming(plan);
+            try {
+                const opened = openRazorpayInstanceSynchronously(plan, prewarmed, data);
+                if (opened) return;
+            } catch {
+                delete readyOrdersRef.current[plan];
+            }
+        }
+
+        // 2. FALLBACK ASYNC PATH (only if user tapped within first ~300ms before prewarm finished)
+        setClaiming(plan);
+        try {
+            const [scriptLoaded, orderJson] = await Promise.all([
+                loadRazorpayCheckoutScript(),
+                requestOrder(plan, false),
+            ]);
+
+            if (!orderJson || orderJson.error) {
+                setErrorMsg(orderJson?.error || "Could not start checkout right now. Please tap once more.");
+                setClaiming(null);
+                return;
+            }
+
+            if (orderJson.status === "already_saved" && orderJson.keepUntil) {
+                setData((prev) =>
+                    prev
+                        ? {
+                              ...prev,
+                              wishSaved: true,
+                              keepUntil: orderJson.keepUntil ?? prev.keepUntil,
+                              savedPlan: orderJson.savedPlan ?? plan,
+                              savedVia: orderJson.savedVia ?? prev.savedVia,
+                          }
+                        : prev,
+                );
+                celebrateUnlock(orderJson.keepUntil, orderJson.savedPlan || plan);
+                setClaiming(null);
+                return;
+            }
+
+            if (!scriptLoaded || typeof window.Razorpay !== "function") {
+                setErrorMsg("Payment window could not load. Please check your connection or ad-blocker and tap again.");
+                setClaiming(null);
+                return;
+            }
+
+            const ready = readyOrdersRef.current[plan];
+            if (!ready) {
+                setErrorMsg("Payment order could not be created. Please tap once more.");
+                setClaiming(null);
+                return;
+            }
+
+            openRazorpayInstanceSynchronously(plan, ready, data);
         } catch {
             setErrorMsg("Network hiccup while opening checkout. Please tap once more.");
             setClaiming(null);
@@ -447,6 +668,15 @@ export function KeepAliveCard({
         }
     };
 
+    // Warm up on finger touchstart / pointerenter just in case IntersectionObserver hasn't fired yet
+    const handleWarmup = (plan: VaultPlanId) => {
+        if (!wishId || !data || data.checkoutMode !== "razorpay") return;
+        void loadRazorpayCheckoutScript();
+        if (!readyOrdersRef.current[plan] && !inflightOrdersRef.current[plan]) {
+            void requestOrder(plan, true);
+        }
+    };
+
     if (!wishId || !data) return null;
 
     const {
@@ -482,7 +712,7 @@ export function KeepAliveCard({
         const oneYearOffer = config.plans.find((p) => p.id === "1y");
 
         return (
-            <div className={`mv-card mv-${variant}`} role="status" aria-live="polite">
+            <div ref={(el) => { cardRef.current = el; }} className={`mv-card mv-${variant}`} role="status" aria-live="polite">
                 <div className="mv-saved">
                     <div className="mv-saved-head">
                         <span aria-hidden="true">✅</span>
@@ -525,6 +755,8 @@ export function KeepAliveCard({
                             <button
                                 type="button"
                                 className="mv-upgrade-btn"
+                                onPointerEnter={() => handleWarmup("1y")}
+                                onTouchStart={() => handleWarmup("1y")}
                                 onClick={() => handleClaim("1y")}
                                 disabled={claiming !== null || verifying}
                             >
@@ -544,7 +776,7 @@ export function KeepAliveCard({
     const progressPct = Math.min(100, Math.max(4, Math.round((claimedSpots / (totalSpots || VAULT_FREE_LIMIT)) * 100)));
 
     return (
-        <section className={`mv-card mv-${variant}`} aria-label="Keep this wish alive">
+        <section ref={(el) => { cardRef.current = el; }} className={`mv-card mv-${variant}`} aria-label="Keep this wish alive">
             <div className="mv-top">
                 <span className="mv-live-pill">
                     <span aria-hidden="true">⏳</span>
@@ -581,6 +813,8 @@ export function KeepAliveCard({
                                     key={p.id}
                                     type="button"
                                     className={`mv-plan-btn ${isPrimary ? "is-primary" : "is-secondary"}`}
+                                    onPointerEnter={() => handleWarmup(p.id)}
+                                    onTouchStart={() => handleWarmup(p.id)}
                                     onClick={() => handleClaim(p.id)}
                                     disabled={claiming !== null || verifying}
                                 >

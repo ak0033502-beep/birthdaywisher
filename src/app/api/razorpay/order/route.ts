@@ -1,18 +1,26 @@
 import { NextResponse } from "next/server";
-import { getVaultStatus, peekWishPreview, recordVaultOrderCreated } from "@/lib/db";
+import {
+    findReusableVaultOrder,
+    getVaultStatus,
+    markVaultOrderModalOpened,
+    peekWishPreview,
+    recordVaultOrderCreated,
+} from "@/lib/db";
 import { isAdmin } from "@/lib/adminAuth";
 import {
     createRazorpayGatewayOrder,
+    getRazorpayCredentials,
     getVaultCheckoutPolicy,
     isRazorpayConfigured,
     shouldUseRazorpayForRegion,
 } from "@/lib/razorpay";
 import {
-    checkPersistentRateLimit,
+    checkMemoryRateLimit,
     getTrustedIp,
     isSameOriginRequest,
 } from "@/lib/security";
 import {
+    formatVaultPrice,
     getVaultRegionConfig,
     resolveVaultRegion,
     type VaultPlanId,
@@ -58,19 +66,20 @@ export async function POST(req: Request) {
         return NextResponse.json({ error: "Forbidden origin" }, { status: 403, headers: NO_STORE_HEADERS });
     }
 
-    if (!isRazorpayConfigured()) {
+    const creds = getRazorpayCredentials();
+    if (!creds || !isRazorpayConfigured()) {
         return NextResponse.json(
             { error: "Payment gateway is not configured right now." },
             { status: 503, headers: NO_STORE_HEADERS },
         );
     }
 
+    // Fast 0ms in-memory rate limit (avoids 2 extra Neon DB round-trips so mobile taps stay ultra-fast)
     const ip = getTrustedIp(req);
-    const rl = await checkPersistentRateLimit("rzp_order", ip, 15, 10 * 60 * 1000);
-    if (!rl.allowed) {
+    if (!checkMemoryRateLimit(`rzp_order:${ip}`, 36, 10 * 60 * 1000)) {
         return NextResponse.json(
             { error: "Too many checkout attempts. Please wait a couple of minutes." },
-            { status: 429, headers: { ...NO_STORE_HEADERS, "Retry-After": String(rl.retryAfterSec) } },
+            { status: 429, headers: { ...NO_STORE_HEADERS, "Retry-After": "60" } },
         );
     }
 
@@ -86,21 +95,24 @@ export async function POST(req: Request) {
             surface?: unknown;
             tz?: unknown;
             previewCountry?: unknown;
+            prewarm?: unknown;
         };
 
         const wishId = typeof body.wishId === "string" ? body.wishId.trim() : "";
         const plan = (typeof body.plan === "string" ? body.plan.trim() : "") as VaultPlanId;
         const surface = (typeof body.surface === "string" ? body.surface.trim() : "") as VaultSurface;
         const tz = typeof body.tz === "string" ? body.tz.trim().slice(0, 64) : "";
+        const isPrewarm = body.prewarm === true;
 
         if (!/^[a-f0-9]{6,10}$/.test(wishId) || !VALID_PLANS.has(plan) || !VALID_SURFACES.has(surface)) {
             return NextResponse.json({ error: "Invalid checkout parameters" }, { status: 400, headers: NO_STORE_HEADERS });
         }
 
-        const [preview, currentStatus, allowPreview] = await Promise.all([
+        const [preview, currentStatus, allowPreview, policy] = await Promise.all([
             peekWishPreview(wishId),
             getVaultStatus(wishId),
             canUsePreviewCountry(req),
+            getVaultCheckoutPolicy(),
         ]);
 
         if (!preview) {
@@ -114,7 +126,6 @@ export async function POST(req: Request) {
         const countryHeader = devCountry || req.headers.get("x-vercel-ip-country");
         const { region, country } = resolveVaultRegion(countryHeader, tz);
         const config = getVaultRegionConfig(region);
-        const policy = await getVaultCheckoutPolicy();
 
         if (!shouldUseRazorpayForRegion(region, policy)) {
             return NextResponse.json(
@@ -138,6 +149,40 @@ export async function POST(req: Request) {
         }
 
         const planOffer = config.plans.find((p) => p.id === plan) ?? config.plans[1];
+        const safeName = preview.name ? ` for ${preview.name}` : "";
+        const description = `Memory Vault (${planOffer.label}) — Keep Surprise${safeName} Alive`;
+
+        // Reuse an existing unpaid / prewarmed Razorpay order for this wish+plan from the last 20 min
+        const reusable = await findReusableVaultOrder({
+            wishId,
+            plan: planOffer.id,
+            currency: planOffer.currency,
+            isTest: creds.mode === "test",
+        });
+
+        if (reusable) {
+            if (!isPrewarm) {
+                void markVaultOrderModalOpened(reusable.orderId).catch(() => {});
+            }
+            return NextResponse.json(
+                {
+                    status: "order_created",
+                    orderId: reusable.orderId,
+                    keyId: creds.keyId,
+                    razorpayMode: creds.mode,
+                    currency: reusable.currency,
+                    amountSubunits: reusable.amountSubunits,
+                    displayPrice: formatVaultPrice(reusable.currency, reusable.amountDisplay),
+                    usedInrFallback: reusable.currency !== planOffer.currency,
+                    plan: planOffer.id,
+                    planLabel: planOffer.label,
+                    description,
+                    wishId,
+                },
+                { headers: NO_STORE_HEADERS },
+            );
+        }
+
         const gwOrder = await createRazorpayGatewayOrder({
             wishId,
             planOffer,
@@ -157,10 +202,8 @@ export async function POST(req: Request) {
             amountDisplay: gwOrder.amountDisplay,
             surface,
             isTest: gwOrder.mode === "test",
+            initialStatus: isPrewarm ? "prewarmed" : "created",
         });
-
-        const safeName = preview.name ? ` for ${preview.name}` : "";
-        const description = `Memory Vault (${planOffer.label}) — Keep Surprise${safeName} Alive`;
 
         return NextResponse.json(
             {
@@ -185,5 +228,22 @@ export async function POST(req: Request) {
             { error: "Could not start payment checkout right now. Please try again." },
             { status: 500, headers: NO_STORE_HEADERS },
         );
+    }
+}
+
+/** Lightweight background ping fired when a user taps to open a pre-warmed Razorpay order modal. */
+export async function PATCH(req: Request) {
+    if (!isSameOriginRequest(req)) {
+        return NextResponse.json({ error: "Forbidden origin" }, { status: 403, headers: NO_STORE_HEADERS });
+    }
+    try {
+        const body = (await req.json()) as { orderId?: unknown };
+        const orderId = typeof body.orderId === "string" ? body.orderId.trim() : "";
+        if (/^order_[A-Za-z0-9]+$/.test(orderId)) {
+            await markVaultOrderModalOpened(orderId);
+        }
+        return NextResponse.json({ ok: true }, { headers: NO_STORE_HEADERS });
+    } catch {
+        return NextResponse.json({ ok: false }, { status: 400, headers: NO_STORE_HEADERS });
     }
 }

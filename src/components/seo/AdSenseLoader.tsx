@@ -15,14 +15,32 @@ function purgeAutoAdsFromDom() {
         'ins[class*="adsbygoogle"]',
         'div[id^="google-anno-"]',
         'iframe[id^="google_esf"]',
+        'iframe[id^="aswift_"]',
+        'div[id^="aswift_"]',
+        'div[id^="google_ads_iframe"]',
     ];
     document.querySelectorAll(selectors.join(",")).forEach((el) => {
-        el.remove();
+        if (!el.closest("aside.bw-ad-slot")) {
+            el.remove();
+        }
     });
-    // Ensure Google Vignette / modal scroll-lock never traps body scroll on /create or /wish
-    if (document.body) {
-        document.body.style.removeProperty("overflow");
-        document.documentElement.style.removeProperty("overflow");
+    // Purge inline padding/margins/heights injected by AdSense Bottom-Anchor/Auto-Ads & Vignette scroll locks
+    const resetProps = [
+        "overflow",
+        "padding-bottom",
+        "padding-top",
+        "margin-bottom",
+        "margin-top",
+        "height",
+        "min-height",
+    ];
+    for (const target of [document.body, document.documentElement]) {
+        if (!target) continue;
+        for (const prop of resetProps) {
+            if (target.style.getPropertyValue(prop)) {
+                target.style.removeProperty(prop);
+            }
+        }
     }
 }
 
@@ -91,13 +109,19 @@ export function AdSenseLoader() {
             document.documentElement.setAttribute("data-ad-free", "1");
             purgeAutoAdsFromDom();
             const mo = new MutationObserver(() => {
-                if (document.querySelector(".google-auto-placed, ins.adsbygoogle")) {
+                if (
+                    document.querySelector(".google-auto-placed, ins.adsbygoogle, iframe[id^='aswift_'], div[id^='aswift_']") ||
+                    document.body?.style.paddingBottom ||
+                    document.body?.style.paddingTop ||
+                    document.documentElement?.style.paddingBottom
+                ) {
                     purgeAutoAdsFromDom();
                 }
             });
             if (document.body) {
-                mo.observe(document.body, { childList: true, subtree: false });
+                mo.observe(document.body, { childList: true, subtree: false, attributes: true, attributeFilter: ["style"] });
             }
+            mo.observe(document.documentElement, { attributes: true, attributeFilter: ["style"] });
             return () => mo.disconnect();
         }
 

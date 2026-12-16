@@ -969,7 +969,7 @@ export interface VaultOrderRecord {
     amountDisplay: number;
     surface: VaultSurface;
     who: string;
-    status: "created" | "paid" | "failed";
+    status: "prewarmed" | "created" | "paid" | "failed";
     isTest: boolean;
     paymentMethod: string | null;
     keepUntil: string | null;
@@ -986,9 +986,11 @@ export async function recordVaultOrderCreated(input: {
     amountDisplay: number;
     surface: VaultSurface;
     isTest: boolean;
+    initialStatus?: "prewarmed" | "created";
 }): Promise<void> {
     await ensureDb();
     const who = input.surface === "finale" ? "recipient" : "creator";
+    const initialStatus = input.initialStatus === "prewarmed" ? "prewarmed" : "created";
     await sql`
         INSERT INTO vault_orders (
             order_id, wish_id, plan, region, country, currency,
@@ -1005,10 +1007,50 @@ export async function recordVaultOrderCreated(input: {
             ${input.amountDisplay},
             ${input.surface},
             ${who},
-            'created',
+            ${initialStatus},
             ${input.isTest}
         )
         ON CONFLICT (order_id) DO NOTHING
+    `;
+}
+
+export async function findReusableVaultOrder(input: {
+    wishId: string;
+    plan: VaultPlanId;
+    currency: string;
+    isTest: boolean;
+}): Promise<{ orderId: string; currency: string; amountSubunits: number; amountDisplay: number } | null> {
+    if (!/^[a-f0-9]{6,10}$/.test(input.wishId)) return null;
+    await ensureDb();
+    const { rows } = await sql`
+        SELECT order_id, currency, amount_subunits, amount_display
+        FROM vault_orders
+        WHERE wish_id = ${input.wishId}
+          AND plan = ${input.plan}
+          AND currency = ${input.currency}
+          AND is_test = ${input.isTest}
+          AND status IN ('created', 'prewarmed')
+          AND created_at >= NOW() - INTERVAL '20 minutes'
+        ORDER BY id DESC
+        LIMIT 1
+    `;
+    if (rows.length === 0) return null;
+    const r = rows[0];
+    return {
+        orderId: String(r.order_id),
+        currency: String(r.currency),
+        amountSubunits: Number(r.amount_subunits || 0),
+        amountDisplay: Number(r.amount_display || 0),
+    };
+}
+
+export async function markVaultOrderModalOpened(orderId: string): Promise<void> {
+    if (!/^order_[A-Za-z0-9]+$/.test(orderId)) return;
+    await ensureDb();
+    await sql`
+        UPDATE vault_orders
+        SET status = 'created'
+        WHERE order_id = ${orderId} AND status = 'prewarmed'
     `;
 }
 
@@ -1038,7 +1080,7 @@ export async function getVaultOrderByOrderId(orderId: string): Promise<VaultOrde
         amountDisplay: Number(r.amount_display || 0),
         surface: String(r.surface || "finish") as VaultSurface,
         who: String(r.who || "creator"),
-        status: (r.status === "paid" || r.status === "failed" ? r.status : "created"),
+        status: (r.status === "paid" || r.status === "failed" || r.status === "prewarmed" ? r.status : "created"),
         isTest: Boolean(r.is_test),
         paymentMethod: r.payment_method ? String(r.payment_method) : null,
         keepUntil: r.keep_until ? new Date(String(r.keep_until)).toISOString() : null,

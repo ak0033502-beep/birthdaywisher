@@ -1137,23 +1137,25 @@ function Finish({ result, d, Name, onAgain, celebrate }: { result: { id: string;
     const reviewTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
     const hideBoxTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
     const giftRef = useRef<HTMLDivElement>(null);
-    // Ask for a quick review once the link is in hand (sooner right after they copy / share it)
+    // Ask for a quick review only AFTER they copy/share their link, and never while Razorpay checkout is open
     const queueReview = useCallback((ms: number) => {
         if (!shouldAskReview("creator")) return;
         if (reviewTimer.current) clearTimeout(reviewTimer.current);
-        reviewTimer.current = setTimeout(() => setAskReview(true), ms);
+        reviewTimer.current = setTimeout(() => {
+            if (typeof document !== "undefined" && document.querySelector(".razorpay-container")) return;
+            setAskReview(true);
+        }, ms);
     }, []);
     const popAndHideGift = useCallback(() => {
         setOpen((wasOpen) => {
             if (!wasOpen) {
                 celebrate(giftRef.current, 180);
-                queueReview(9000);
                 if (hideBoxTimer.current) clearTimeout(hideBoxTimer.current);
                 hideBoxTimer.current = setTimeout(() => setBoxHidden(true), 560);
             }
             return true;
         });
-    }, [celebrate, queueReview]);
+    }, [celebrate]);
     useEffect(() => {
         const autoOpenTimer = setTimeout(() => {
             popAndHideGift();

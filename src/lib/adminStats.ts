@@ -892,7 +892,7 @@ export async function getVaultAdminStats(periodArg: AdminPeriodArg) {
                 SELECT
                     COUNT(*) FILTER (WHERE status = 'paid' AND is_test = FALSE)::int AS live_paid,
                     COUNT(*) FILTER (WHERE status = 'paid' AND is_test = TRUE)::int AS test_paid,
-                    COUNT(*) FILTER (WHERE is_test = FALSE)::int AS live_orders_created,
+                    COUNT(*) FILTER (WHERE is_test = FALSE AND status IN ('created', 'paid'))::int AS live_orders_created,
                     COALESCE(SUM(amount_display) FILTER (WHERE status = 'paid' AND is_test = FALSE AND currency = 'INR'), 0) AS live_inr,
                     COALESCE(SUM(amount_display) FILTER (WHERE status = 'paid' AND is_test = FALSE AND currency = 'USD'), 0) AS live_usd,
                     COALESCE(SUM(amount_display) FILTER (WHERE status = 'paid' AND is_test = FALSE AND currency = 'GBP'), 0) AS live_gbp,
@@ -907,7 +907,7 @@ export async function getVaultAdminStats(periodArg: AdminPeriodArg) {
             () => sql`
                 SELECT
                     COUNT(*) FILTER (WHERE status = 'paid' AND is_test = FALSE)::int AS period_paid,
-                    COUNT(*) FILTER (WHERE is_test = FALSE)::int AS period_orders_created,
+                    COUNT(*) FILTER (WHERE is_test = FALSE AND status IN ('created', 'paid'))::int AS period_orders_created,
                     COALESCE(SUM(amount_display) FILTER (WHERE status = 'paid' AND is_test = FALSE AND currency = 'INR'), 0) AS period_inr,
                     COALESCE(SUM(amount_display) FILTER (WHERE status = 'paid' AND is_test = FALSE AND currency = 'USD'), 0) AS period_usd,
                     COALESCE(SUM(amount_display) FILTER (WHERE status = 'paid' AND is_test = FALSE AND currency = 'GBP'), 0) AS period_gbp,
@@ -1175,7 +1175,7 @@ export async function getVaultCommandCenterStats(periodArg: AdminPeriodArg) {
             () => sql`
                 SELECT
                     COUNT(*) FILTER (WHERE status = 'paid' AND is_test = FALSE)::int AS paid,
-                    COUNT(*) FILTER (WHERE is_test = FALSE)::int AS orders_created,
+                    COUNT(*) FILTER (WHERE is_test = FALSE AND status IN ('created', 'paid'))::int AS orders_created,
                     COUNT(*) FILTER (WHERE status = 'created' AND is_test = FALSE)::int AS unpaid,
                     COALESCE(SUM(amount_display) FILTER (WHERE status = 'paid' AND is_test = FALSE AND currency = 'INR'), 0) AS inr,
                     COALESCE(SUM(amount_display) FILTER (WHERE status = 'paid' AND is_test = FALSE AND currency = 'USD'), 0) AS usd,
@@ -1248,7 +1248,7 @@ export async function getVaultCommandCenterStats(periodArg: AdminPeriodArg) {
                       ),
                       vo AS (
                           SELECT EXTRACT(HOUR FROM (COALESCE(paid_at, created_at) AT TIME ZONE 'Asia/Kolkata'))::int AS hr,
-                                 COUNT(*) FILTER (WHERE is_test = FALSE)::int AS ord_created,
+                                 COUNT(*) FILTER (WHERE is_test = FALSE AND status IN ('created', 'paid'))::int AS ord_created,
                                  COUNT(*) FILTER (WHERE status = 'paid' AND is_test = FALSE)::int AS paid,
                                  COALESCE(SUM(COALESCE(net_profit_inr, ROUND(amount_display * 0.9764, 2))) FILTER (WHERE status = 'paid' AND is_test = FALSE), 0) AS net_inr,
                                  COALESCE(SUM(amount_display) FILTER (WHERE status = 'paid' AND is_test = FALSE AND currency = 'INR'), 0) AS inr
@@ -1296,7 +1296,7 @@ export async function getVaultCommandCenterStats(periodArg: AdminPeriodArg) {
                       ),
                       vo AS (
                           SELECT (COALESCE(paid_at, created_at) AT TIME ZONE 'Asia/Kolkata')::date AS day,
-                                 COUNT(*) FILTER (WHERE is_test = FALSE)::int AS ord_created,
+                                 COUNT(*) FILTER (WHERE is_test = FALSE AND status IN ('created', 'paid'))::int AS ord_created,
                                  COUNT(*) FILTER (WHERE status = 'paid' AND is_test = FALSE)::int AS paid,
                                  COALESCE(SUM(COALESCE(net_profit_inr, ROUND(amount_display * 0.9764, 2))) FILTER (WHERE status = 'paid' AND is_test = FALSE), 0) AS net_inr,
                                  COALESCE(SUM(amount_display) FILTER (WHERE status = 'paid' AND is_test = FALSE AND currency = 'INR'), 0) AS inr
@@ -1344,7 +1344,7 @@ export async function getVaultCommandCenterStats(periodArg: AdminPeriodArg) {
         safe(
             () => sql`
                 SELECT surface,
-                       COUNT(*) FILTER (WHERE is_test = FALSE)::int AS ord_created,
+                       COUNT(*) FILTER (WHERE is_test = FALSE AND status IN ('created', 'paid'))::int AS ord_created,
                        COUNT(*) FILTER (WHERE status = 'paid' AND is_test = FALSE)::int AS paid,
                        COALESCE(SUM(amount_display) FILTER (WHERE status = 'paid' AND is_test = FALSE AND currency = 'INR'), 0) AS inr,
                        COALESCE(SUM(amount_display) FILTER (WHERE status = 'paid' AND is_test = FALSE AND currency = 'USD'), 0) AS usd,
@@ -1442,6 +1442,7 @@ export async function getVaultCommandCenterStats(periodArg: AdminPeriodArg) {
                        (w.id IS NOT NULL) AS still_active
                 FROM vault_orders vo
                 LEFT JOIN wishes w ON w.id = vo.wish_id
+                WHERE vo.status <> 'prewarmed'
                 ORDER BY vo.id DESC
                 LIMIT 40
             `,

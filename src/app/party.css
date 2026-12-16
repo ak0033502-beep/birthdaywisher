@@ -39,6 +39,37 @@
   transition: background-color .8s ease, color .8s ease;
 }
 
+/* Ensure html & body canvas match Party Day/Night surface (eliminates #09090b black gap on iOS Safari overscroll/toolbar collapse) */
+html:has(.party),
+html:has(.party) body {
+  background-color: #FFF8F0;
+  background-image: none;
+}
+html[data-party="night"]:has(.party),
+html[data-party="night"]:has(.party) body {
+  background-color: #1A1530;
+  background-image: none;
+}
+
+/* Strict zero-spacer lock on ad-free routes (/create, /wish/*, /w/*, /admin) so AdSense anchor padding never creates bottom blank space */
+html[data-ad-free="1"],
+html[data-ad-free="1"] body {
+  padding-top: 0 !important;
+  padding-bottom: 0 !important;
+  margin-top: 0 !important;
+  margin-bottom: 0 !important;
+}
+html[data-ad-free="1"] .google-auto-placed,
+html[data-ad-free="1"] ins.adsbygoogle,
+html[data-ad-free="1"] iframe[id^="aswift_"],
+html[data-ad-free="1"] div[id^="aswift_"],
+html[data-ad-free="1"] div[id^="google_ads_iframe"],
+html[data-ad-free="1"] iframe[id^="google_esf"] {
+  display: none !important;
+  height: 0 !important;
+  min-height: 0 !important;
+}
+
 /* Night Party */
 html[data-party="night"] .party,
 .party .bw-night-band,
