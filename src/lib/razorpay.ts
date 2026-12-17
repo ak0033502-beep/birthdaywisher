@@ -16,7 +16,7 @@ export interface VaultCheckoutPolicy {
     indiaPaidEnabled: boolean;
     /**
      * International (`GLOBAL` / `GB`) paid Razorpay checkout (`$2.49`/`$4.99`, `£1.99`/`£3.99`).
-     * Default `false` while Razorpay International KYC is under review so global users get Free Early Claims.
+     * Default `true` now that Razorpay International Multi-Currency (`USD` & `GBP`) is live; can be toggled anytime in `/admin?tab=vault`.
      */
     internationalPaidEnabled: boolean;
     updatedAt?: string;
@@ -30,7 +30,8 @@ export async function getVaultCheckoutPolicy(): Promise<VaultCheckoutPolicy> {
     if (gVaultPolicy.__bwVaultPolicy && gVaultPolicy.__bwVaultPolicy.expiresAt > Date.now()) {
         return gVaultPolicy.__bwVaultPolicy.val;
     }
-    const envIntl = (process.env.RAZORPAY_INTERNATIONAL_ENABLED || "").trim().toLowerCase() === "true";
+    const rawEnvIntl = (process.env.RAZORPAY_INTERNATIONAL_ENABLED || "").trim().toLowerCase();
+    const envIntl = rawEnvIntl ? rawEnvIntl !== "false" && rawEnvIntl !== "0" : true;
     let val: VaultCheckoutPolicy = {
         indiaPaidEnabled: true,
         internationalPaidEnabled: envIntl,
