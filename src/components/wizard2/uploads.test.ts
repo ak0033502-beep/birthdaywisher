@@ -293,31 +293,41 @@ describe("uploadFiles stall watchdog and retry", () => {
         ]);
     });
 
-    it("smart-splits photos to Cloudinary primary (saving B2 daily bandwidth) with automatic B2 backup failover", async () => {
+    it("routes photos to Backblaze B2 primary with percent-encoded X-Bz-Info headers (zero raw 0x2C commas) and Cloudinary failover", async () => {
         const fetchedUrls: string[] = [];
+        const sentHeaders: Record<string, string> = {};
         globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
             const url = String(input);
             fetchedUrls.push(url);
-            if (url.startsWith("/api/cloudinary-sign")) {
+            if (url.startsWith("/api/b2-sign")) {
                 return new Response(
-                    JSON.stringify({ signature: "cs", timestamp: "1", cloudName: "demo", apiKey: "k", folder: "birthday_wishes" }),
+                    JSON.stringify({
+                        provider: "b2",
+                        uploadUrl: "https://pod-005.backblaze.com/b2api/v3/b2_upload_file/photo1",
+                        authorizationToken: "b2_tok",
+                        fileName: "birthday_wishes/photo-ok.jpg",
+                        canonicalUrl: "https://f005.backblazeb2.com/file/birthdaywisher.fun/birthday_wishes/photo-ok.jpg",
+                        signedUrl: "https://f005.backblazeb2.com/file/birthdaywisher.fun/birthday_wishes/photo-ok.jpg?Authorization=dl",
+                    }),
                     { status: 200 },
                 );
             }
-            return new Response(JSON.stringify({ error: "should not hit b2 for healthy photo" }), { status: 500 });
+            return new Response(JSON.stringify({ error: "should not hit cloudinary when B2 succeeds" }), { status: 500 });
         }) as typeof fetch;
 
-        class CloudPhotoXHR {
+        class B2PhotoXHR {
             timeout = 0;
             status = 200;
-            responseText = JSON.stringify({ secure_url: "https://res.cloudinary.com/demo/image/upload/photo-ok.jpg" });
+            responseText = JSON.stringify({ fileId: "f_123" });
             upload: { onprogress: ((e: { lengthComputable: boolean; loaded: number; total: number }) => void) | null } = { onprogress: null };
             onload: (() => void) | null = null;
             onerror: (() => void) | null = null;
             ontimeout: (() => void) | null = null;
             onabort: (() => void) | null = null;
             open() {}
-            setRequestHeader() {}
+            setRequestHeader(k: string, v: string) {
+                sentHeaders[k] = v;
+            }
             send() {
                 setTimeout(() => {
                     this.upload.onprogress?.({ lengthComputable: true, loaded: 300, total: 300 });
@@ -328,12 +338,20 @@ describe("uploadFiles stall watchdog and retry", () => {
                 this.onabort?.();
             }
         }
-        (globalThis as { XMLHttpRequest?: unknown }).XMLHttpRequest = CloudPhotoXHR;
+        (globalThis as { XMLHttpRequest?: unknown }).XMLHttpRequest = B2PhotoXHR;
 
         const photo = new File([new Uint8Array(300)], "smile.jpg", { type: "image/jpeg" });
         const res = await uploadFiles([photo]);
-        expect(res).toEqual([{ url: "https://res.cloudinary.com/demo/image/upload/photo-ok.jpg", type: "photo" }]);
-        expect(fetchedUrls).toEqual(["/api/cloudinary-sign"]);
+        expect(res).toEqual([
+            {
+                url: "https://f005.backblazeb2.com/file/birthdaywisher.fun/birthday_wishes/photo-ok.jpg?Authorization=dl",
+                type: "photo",
+            },
+        ]);
+        expect(fetchedUrls.length).toBe(1);
+        expect(fetchedUrls[0]).toContain("/api/b2-sign");
+        expect(sentHeaders["X-Bz-Info-b2-cache-control"]).toBe("public%2C%20max-age%3D604800%2C%20immutable");
+        expect(sentHeaders["X-Bz-Info-b2-cache-control"]).not.toContain(",");
     });
 
     it("recovers automatically when /api/b2-sign hits a transient mobile network drop and falls back to Cloudinary if unreachable", async () => {

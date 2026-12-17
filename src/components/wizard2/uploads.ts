@@ -319,7 +319,11 @@ function sendSingleB2WithRetry(
                     xhr.setRequestHeader?.("X-Bz-File-Name", encodeURIComponent(ticket.fileName));
                     xhr.setRequestHeader?.("Content-Type", mime);
                     xhr.setRequestHeader?.("X-Bz-Content-Sha1", "do_not_verify");
-                    xhr.setRequestHeader?.("X-Bz-Info-b2-cache-control", "public, max-age=604800, immutable");
+                    // Backblaze B2 strictly requires X-Bz-Info-* header values to be percent-encoded (raw commas 0x2C cause HTTP 400)
+                    xhr.setRequestHeader?.(
+                        "X-Bz-Info-b2-cache-control",
+                        encodeURIComponent("public, max-age=604800, immutable"),
+                    );
                     armStall(timings.stallTimeoutMs);
                     xhr.send(file);
                 });
@@ -689,13 +693,10 @@ async function uploadFilesRaw(
 
     for (let i = 0; i < prepared.length; i++) {
         const item = prepared[i];
-        const mediaKind = kindOf(item.raw);
-        // Smart Split Default:
-        //  - Videos & Voice Notes -> Backblaze B2 primary (0 video/audio transformation credits!), Cloudinary failover
-        //  - Photos & Files -> Cloudinary primary (0-transform pre-compressed JPEG, offloads B2's 1 GB/day cap!), B2 failover
-        const preferB2First = opts.preferProvider
-            ? opts.preferProvider === "b2"
-            : mediaKind === "video" || mediaKind === "audio";
+        // B2-First Shield (Protects Cloudinary's 25-credit monthly limit):
+        //  - Routes 100% of Videos, Voice Notes & Photos to Backblaze B2 primary (10 GB storage + 1 GB/day free bandwidth, 0 transform credits)
+        //  - Automatically & seamlessly fails over to Cloudinary if /api/b2-sign detects B2's 1 GB/day cap or a transient B2 error
+        const preferB2First = opts.preferProvider ? opts.preferProvider === "b2" : true;
         const reportLoaded = (loaded: number) => {
             onProgress?.({
                 percent: Math.min(99, Math.round(((done + loaded) / total) * 100)),
