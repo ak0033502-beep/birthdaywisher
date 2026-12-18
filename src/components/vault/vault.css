@@ -40,6 +40,180 @@
     margin-bottom: 10px;
 }
 
+/* ---------- Live Self-Destruct Countdown Strip ---------- */
+.mv-timer-strip {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    padding: 9px 12px;
+    border-radius: 15px;
+    margin-bottom: 11px;
+}
+
+.mv-party .mv-timer-strip {
+    background: color-mix(in srgb, #ef4444 8%, var(--p-surface2, #fff4ea));
+    border: 1.5px solid color-mix(in srgb, #ef4444 26%, var(--p-line, rgba(43, 34, 64, 0.12)));
+}
+
+html[data-party="night"] .mv-party .mv-timer-strip,
+.mv-dark .mv-timer-strip {
+    background: rgba(239, 68, 68, 0.14);
+    border: 1px solid rgba(251, 113, 133, 0.36);
+}
+
+.mv-timer-strip.is-armed {
+    padding: 8px 12px;
+}
+
+.mv-party .mv-timer-strip.is-armed {
+    background: color-mix(in srgb, var(--p-pink, #ff5c8a) 9%, var(--p-surface2, #fff4ea));
+    border-color: color-mix(in srgb, var(--p-pink, #ff5c8a) 28%, var(--p-line, rgba(43, 34, 64, 0.12)));
+}
+
+html[data-party="night"] .mv-party .mv-timer-strip.is-armed,
+.mv-dark .mv-timer-strip.is-armed {
+    background: rgba(255, 92, 138, 0.15);
+    border-color: rgba(255, 143, 184, 0.34);
+}
+
+.mv-timer-strip.is-urgent {
+    animation: mv-urgent-glow 2.2s ease-in-out infinite;
+}
+
+@keyframes mv-urgent-glow {
+    0%, 100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); }
+    50% { box-shadow: 0 0 0 4px rgba(239, 68, 68, 0.16); }
+}
+
+.mv-timer-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.mv-timer-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    font-weight: 800;
+    color: #dc2626;
+}
+
+.mv-timer-strip.is-armed .mv-timer-label {
+    color: var(--p-pink, #ff5c8a);
+}
+
+html[data-party="night"] .mv-party .mv-timer-label,
+.mv-dark .mv-timer-label {
+    color: #fda4af;
+}
+
+.mv-red-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: #ef4444;
+    box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.75);
+    animation: mv-red-pulse 1.5s infinite;
+    flex-shrink: 0;
+}
+
+@keyframes mv-red-pulse {
+    0% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.7); }
+    70% { box-shadow: 0 0 0 6px rgba(239, 68, 68, 0); }
+    100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); }
+}
+
+.mv-clock-digits {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 3px 9px;
+    border-radius: 999px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-variant-numeric: tabular-nums;
+    font-size: 12.5px;
+    font-weight: 900;
+    letter-spacing: 0.4px;
+    background: rgba(239, 68, 68, 0.13);
+    color: #b91c1c;
+}
+
+.mv-timer-strip.is-armed .mv-clock-digits {
+    background: rgba(255, 92, 138, 0.14);
+    color: #be185d;
+}
+
+html[data-party="night"] .mv-party .mv-clock-digits,
+.mv-dark .mv-clock-digits {
+    background: rgba(0, 0, 0, 0.35);
+    color: #ffe4e6;
+}
+
+.mv-decay-track {
+    width: 100%;
+    height: 5px;
+    border-radius: 999px;
+    overflow: hidden;
+    background: rgba(239, 68, 68, 0.14);
+}
+
+.mv-dark .mv-decay-track {
+    background: rgba(255, 255, 255, 0.12);
+}
+
+.mv-decay-fill {
+    display: block;
+    height: 100%;
+    border-radius: inherit;
+    background: linear-gradient(90deg, #ef4444, #f97316);
+    transition: width 1s linear;
+}
+
+/* ---------- Personalized At-Risk Memory Chips ---------- */
+.mv-assets {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: -6px 0 14px;
+}
+
+.mv-asset-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 9px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    font-weight: 800;
+    line-height: 1.2;
+}
+
+.mv-party .mv-asset-chip {
+    background: var(--p-surface2, #fff4ea);
+    color: var(--p-text, #2b2240);
+    border: 1px solid var(--p-line, rgba(43, 34, 64, 0.11));
+}
+
+html[data-party="night"] .mv-party .mv-asset-chip,
+.mv-dark .mv-asset-chip {
+    background: rgba(255, 255, 255, 0.09);
+    color: rgba(255, 255, 255, 0.92);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+}
+
+.mv-plan-micro {
+    font-size: 10.5px;
+    font-weight: 800;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.22);
+    color: #ffffff;
+}
+
 .mv-live-pill {
     display: inline-flex;
     align-items: center;

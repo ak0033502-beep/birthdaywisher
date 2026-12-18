@@ -44,6 +44,7 @@ export default function MyWishesPage() {
     const [mounted, setMounted] = useState(false);
     const [live, setLive] = useState<Record<string, LiveWishSnapshot>>({});
     const [copiedId, setCopiedId] = useState("");
+    const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
     const syncLocal = useCallback(() => {
         const list = getSavedCreatorWishes();
@@ -112,9 +113,11 @@ export default function MyWishesPage() {
         };
         window.addEventListener(CREATOR_WISHES_EVENT, onUpdate);
         window.addEventListener("storage", onUpdate);
+        const clockTimer = window.setInterval(() => setNowMs(Date.now()), 1000);
         return () => {
             window.removeEventListener(CREATOR_WISHES_EVENT, onUpdate);
             window.removeEventListener("storage", onUpdate);
+            window.clearInterval(clockTimer);
         };
     }, [syncLocal, fetchSnapshots]);
 
@@ -192,6 +195,20 @@ export default function MyWishesPage() {
                                 const inVault = Boolean(snap?.keepUntil && new Date(snap.keepUntil).getTime() > Date.now());
                                 const isOpened = Boolean(snap?.openedAt || (snap?.viewCount && snap.viewCount > 0));
                                 const isExpired = snap?.status === "expired";
+                                const openedMs = snap?.openedAt ? Date.parse(snap.openedAt) : NaN;
+                                const leftMs = Number.isFinite(openedMs) ? openedMs + 10 * 3600 * 1000 - nowMs : NaN;
+                                let deleteCountdownLabel = "";
+                                if (!inVault && !isExpired && Number.isFinite(leftMs)) {
+                                    if (leftMs <= 0) {
+                                        deleteCountdownLabel = "⚠️ Deleting any moment!";
+                                    } else {
+                                        const totSec = Math.floor(leftMs / 1000);
+                                        const h = String(Math.floor(totSec / 3600)).padStart(2, "0");
+                                        const m = String(Math.floor((totSec % 3600) / 60)).padStart(2, "0");
+                                        const s = String(totSec % 60).padStart(2, "0");
+                                        deleteCountdownLabel = `⏳ Auto-deletes in ${h}:${m}:${s}`;
+                                    }
+                                }
 
                                 return (
                                     <article
@@ -276,6 +293,23 @@ export default function MyWishesPage() {
                                                     </span>
                                                 )}
 
+                                                {deleteCountdownLabel && (
+                                                    <span
+                                                        style={{
+                                                            padding: "5px 11px",
+                                                            borderRadius: 999,
+                                                            background: "rgba(239, 68, 68, 0.14)",
+                                                            border: "1px solid rgba(239, 68, 68, 0.32)",
+                                                            color: "#dc2626",
+                                                            fontWeight: 900,
+                                                            fontSize: 12,
+                                                            fontVariantNumeric: "tabular-nums",
+                                                        }}
+                                                    >
+                                                        {deleteCountdownLabel}
+                                                    </span>
+                                                )}
+
                                                 <button
                                                     type="button"
                                                     onClick={() => removeSavedCreatorWish(w.id)}
@@ -313,6 +347,19 @@ export default function MyWishesPage() {
                                                 <Link href={`/dashboard/${w.id}`} className="bw-btn bw-btn-primary bw-btn-sm">
                                                     📊 Open Live Reactions →
                                                 </Link>
+                                                {!inVault && (
+                                                    <Link
+                                                        href={`/dashboard/${w.id}#memory-vault`}
+                                                        className="bw-btn bw-btn-ghost bw-btn-sm"
+                                                        style={{
+                                                            borderColor: "var(--p-pink)",
+                                                            color: "var(--p-pink)",
+                                                            fontWeight: 900,
+                                                        }}
+                                                    >
+                                                        🔒 Save in Memory Vault
+                                                    </Link>
+                                                )}
                                                 <a
                                                     href={`https://wa.me/?text=${encodeURIComponent(waText)}`}
                                                     target="_blank"

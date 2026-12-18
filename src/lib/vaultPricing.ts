@@ -4,6 +4,40 @@ export type VaultSurface = "finish" | "game_finish" | "finale" | "dashboard";
 export type VaultCurrency = "INR" | "GBP" | "USD";
 
 export const VAULT_FREE_LIMIT = 200;
+export const SELF_DESTRUCT_WINDOW_MS = 10 * 3600 * 1000;
+
+export function formatVaultCountdown(remainingMs: number): {
+    clock: string;
+    pctLeft: number;
+    isUrgent: boolean;
+    isOverdue: boolean;
+} {
+    if (remainingMs <= 0) {
+        return { clock: "00h : 00m : 00s", pctLeft: 2, isUrgent: true, isOverdue: true };
+    }
+    const totalSec = Math.floor(remainingMs / 1000);
+    const hrs = Math.floor(totalSec / 3600);
+    const mins = Math.floor((totalSec % 3600) / 60);
+    const secs = totalSec % 60;
+    const pad = (n: number) => String(n).padStart(2, "0");
+    const pctLeft = Math.min(100, Math.max(3, Math.round((remainingMs / SELF_DESTRUCT_WINDOW_MS) * 100)));
+    return {
+        clock: `${pad(hrs)}h : ${pad(mins)}m : ${pad(secs)}s`,
+        pctLeft,
+        isUrgent: remainingMs <= 2 * 3600 * 1000,
+        isOverdue: false,
+    };
+}
+
+export function getMonthlyEquivalentHint(currency: string, price: number): string {
+    if (currency === "INR") {
+        return `≈ ₹${Math.max(1, Math.round(price / 12))}/mo`;
+    }
+    if (currency === "GBP") {
+        return `≈ £${(price / 12).toFixed(2)}/mo`;
+    }
+    return `≈ $${(price / 12).toFixed(2)}/mo`;
+}
 
 export interface VaultPlanOffer {
     id: VaultPlanId;

@@ -853,6 +853,16 @@ export async function peekWishPreview(id: string): Promise<{ name: string; kind:
 
 export type VaultSavedVia = "razorpay_live" | "razorpay_test" | "free_spot" | null;
 
+export interface VaultWishContext {
+    recipientName: string;
+    wishType: "birthday" | "anniversary";
+    photosCount: number;
+    videosCount: number;
+    hasVoice: boolean;
+    gamesCount: number;
+    slidesCount: number;
+}
+
 export interface VaultStatusResult {
     totalSpots: number;
     claimedSpots: number;
@@ -864,6 +874,69 @@ export interface VaultStatusResult {
     savedVia: VaultSavedVia;
     paidCurrency?: string | null;
     paidAmount?: number | null;
+    openedAt?: string | null;
+    createdAt?: string | null;
+    wishContext?: VaultWishContext | null;
+}
+
+function extractVaultWishContext(rawWishData: unknown): VaultWishContext | null {
+    if (!rawWishData || typeof rawWishData !== "object") return null;
+    try {
+        const { v2 } = normalizeWish(rawWishData as WishData);
+        const wishType: "birthday" | "anniversary" = v2.wishType === "anniversary" ? "anniversary" : "birthday";
+        const rawName =
+            (wishType === "anniversary"
+                ? v2.recipient.coupleName || v2.recipient.name
+                : v2.recipient.name || v2.recipient.nickname) || "";
+        const recipientName = rawName.replace(/[\u0000-\u001f<>]/g, "").replace(/\s+/g, " ").trim().slice(0, 28);
+
+        let photosCount = 0;
+        let videosCount = 0;
+        let hasVoice = false;
+        let gamesCount = 0;
+        const activeBlocks = Array.isArray(v2.blocks) ? v2.blocks : [];
+
+        for (const b of activeBlocks) {
+            if (b.type === "photos" && Array.isArray(b.config?.items)) {
+                for (const item of b.config.items) {
+                    if (!item?.url) continue;
+                    if (item.type === "video") videosCount++;
+                    else photosCount++;
+                }
+            } else if (b.type === "puzzle" && b.config?.imageUrl) {
+                photosCount = Math.max(photosCount, 1);
+            } else if (b.type === "voice" && b.config?.audioUrl && String(b.config.audioUrl).trim().length > 0) {
+                hasVoice = true;
+            } else if (
+                b.type === "heartbeat" ||
+                b.type === "lanterns" ||
+                b.type === "balloons" ||
+                b.type === "memoryMatch" ||
+                b.type === "guessYear" ||
+                b.type === "candles" ||
+                b.type === "trivia" ||
+                b.type === "prank" ||
+                b.type === "wheel" ||
+                b.type === "catchGifts" ||
+                b.type === "treasure" ||
+                b.type === "newspaper"
+            ) {
+                gamesCount++;
+            }
+        }
+
+        return {
+            recipientName,
+            wishType,
+            photosCount,
+            videosCount,
+            hasVoice,
+            gamesCount,
+            slidesCount: activeBlocks.length,
+        };
+    } catch {
+        return null;
+    }
 }
 
 export async function getVaultStatus(wishId?: string): Promise<VaultStatusResult> {
@@ -884,10 +957,13 @@ export async function getVaultStatus(wishId?: string): Promise<VaultStatusResult
             savedVia: null,
             paidCurrency: null,
             paidAmount: null,
+            openedAt: null,
+            createdAt: null,
+            wishContext: null,
         };
     }
 
-    // Single DB round-trip combining global spot count + wish save status + latest paid Razorpay order
+    // Single DB round-trip combining global spot count + wish save status + latest paid Razorpay order + media context
     const { rows } = await sql`
         SELECT
             (SELECT COUNT(*)::int FROM vault_claims WHERE is_free_spot = TRUE) AS total_claimed,
@@ -897,6 +973,9 @@ export async function getVaultStatus(wishId?: string): Promise<VaultStatusResult
             vc.is_free_spot,
             w.keep_until AS w_keep,
             w.vault_plan AS w_plan,
+            w.opened_at AS w_opened,
+            w.created_at AS w_created,
+            w.data AS w_data,
             vo.is_test AS vo_is_test,
             vo.currency AS vo_currency,
             vo.amount_display AS vo_amount,
@@ -943,6 +1022,10 @@ export async function getVaultStatus(wishId?: string): Promise<VaultStatusResult
         }
     }
 
+    const openedIso = row?.w_opened ? new Date(String(row.w_opened)).toISOString() : null;
+    const createdIso = row?.w_created ? new Date(String(row.w_created)).toISOString() : null;
+    const wishContext = row?.w_data ? extractVaultWishContext(row.w_data) : null;
+
     return {
         totalSpots: VAULT_FREE_LIMIT,
         claimedSpots,
@@ -954,6 +1037,9 @@ export async function getVaultStatus(wishId?: string): Promise<VaultStatusResult
         savedVia,
         paidCurrency: wishSaved && row?.vo_currency ? String(row.vo_currency) : null,
         paidAmount: wishSaved && row?.vo_amount !== null && row?.vo_amount !== undefined ? Number(row.vo_amount) : null,
+        openedAt: openedIso,
+        createdAt: createdIso,
+        wishContext,
     };
 }
 

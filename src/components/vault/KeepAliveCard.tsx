@@ -4,11 +4,24 @@ import "./vault.css";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { track } from "@/lib/track";
 import {
+    SELF_DESTRUCT_WINDOW_MS,
     VAULT_FREE_LIMIT,
+    formatVaultCountdown,
+    getMonthlyEquivalentHint,
     type VaultPlanId,
     type VaultRegionConfig,
     type VaultSurface,
 } from "@/lib/vaultPricing";
+
+interface VaultWishContextClient {
+    recipientName: string;
+    wishType: "birthday" | "anniversary";
+    photosCount: number;
+    videosCount: number;
+    hasVoice: boolean;
+    gamesCount: number;
+    slidesCount: number;
+}
 
 interface VaultApiResponse {
     status?: "claimed" | "already_saved" | "sold_out" | "not_found" | "paid" | "already_paid";
@@ -17,6 +30,9 @@ interface VaultApiResponse {
     savedVia?: "razorpay_live" | "razorpay_test" | "free_spot" | null;
     paidCurrency?: string | null;
     paidAmount?: number | null;
+    openedAt?: string | null;
+    createdAt?: string | null;
+    wishContext?: VaultWishContextClient | null;
     isTestMode?: boolean;
     totalSpots: number;
     claimedSpots: number;
@@ -184,6 +200,7 @@ export function KeepAliveCard({
     const [soldOutMsg, setSoldOutMsg] = useState(false);
     const [errorMsg, setErrorMsg] = useState("");
     const [tick, setTick] = useState(false);
+    const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
     const cardRef = useRef<HTMLElement | null>(null);
     const prevSpotsRef = useRef<number | null>(null);
@@ -364,6 +381,16 @@ export function KeepAliveCard({
         prewarmStartedForWishRef.current = "";
         void fetchStatus();
     }, [wishId, fetchStatus]);
+
+    // Live 1-second self-destruct countdown ticker (active ONLY while wish is opened & not yet saved in Vault)
+    useEffect(() => {
+        if (!data?.openedAt || data.wishSaved) return;
+        setNowMs(Date.now());
+        const id = window.setInterval(() => {
+            setNowMs(Date.now());
+        }, 1000);
+        return () => window.clearInterval(id);
+    }, [data?.openedAt, data?.wishSaved]);
 
     // Preload `checkout.js` AND pre-warm Razorpay orders as soon as KeepAliveCard is active in Razorpay mode!
     // This makes `new window.Razorpay(...).open()` run 100% SYNCHRONOUSLY in 0ms on the 1st tap on iPhone Safari!
@@ -775,22 +802,109 @@ export function KeepAliveCard({
 
     const progressPct = Math.min(100, Math.max(4, Math.round((claimedSpots / (totalSpots || VAULT_FREE_LIMIT)) * 100)));
 
+    // Dynamic personalization & live self-destruct countdown state
+    const ctx = data.wishContext;
+    const rName = ctx?.recipientName || "";
+    const occasionWord = ctx?.wishType === "anniversary" ? "Anniversary Keepsake" : "Birthday Surprise";
+    const openedMs = data.openedAt ? Date.parse(data.openedAt) : NaN;
+    const hasLiveTimer = Number.isFinite(openedMs) && openedMs > 0;
+    const countdown = hasLiveTimer
+        ? formatVaultCountdown(openedMs + SELF_DESTRUCT_WINDOW_MS - nowMs)
+        : null;
+
+    let dynamicTitle = `🔒 ${config.title}`;
+    let dynamicSubtext = config.subtext;
+
+    if (surface === "finale") {
+        dynamicTitle = rName
+            ? `🔒 ${rName}, Keep Your ${occasionWord} Forever!`
+            : `🔒 Save Your ${occasionWord} Before It Deletes!`;
+        dynamicSubtext = hasLiveTimer
+            ? "Everything inside this magic link permanently self-destructs when the timer hits 00:00:00. Lock it in Memory Vault to revisit anytime:"
+            : config.subtext;
+    } else if (hasLiveTimer) {
+        dynamicTitle = rName
+            ? `🔒 Don't Let ${rName}'s ${occasionWord} Delete Tonight!`
+            : `🔒 Don't Let This ${occasionWord} Self-Destruct!`;
+        dynamicSubtext =
+            "The 10-hour self-destruct timer is live right now. Lock it in Memory Vault before everything permanently vanishes at 00:00:00:";
+    } else {
+        dynamicTitle = rName
+            ? `🔒 Keep ${rName}'s ${occasionWord} Alive Past 10 Hours`
+            : `🔒 Keep This ${occasionWord} Alive Past 10 Hours`;
+        dynamicSubtext = rName
+            ? `The moment ${rName} opens this link, a 10-hour self-destruct countdown permanently deletes these memories unless saved:`
+            : "Once opened, a strict 10-hour self-destruct timer permanently deletes these memories unless saved in Memory Vault:";
+    }
+
+    const assetChips: string[] = [];
+    if (ctx) {
+        if (ctx.photosCount > 0) {
+            assetChips.push(`📸 ${ctx.photosCount} ${ctx.photosCount === 1 ? "Photo" : "Photos"}`);
+        }
+        if (ctx.videosCount > 0) {
+            assetChips.push(`🎬 ${ctx.videosCount} ${ctx.videosCount === 1 ? "Video" : "Videos"}`);
+        }
+        if (ctx.hasVoice) {
+            assetChips.push("🎙️ Voice Note");
+        }
+        if (ctx.gamesCount > 0) {
+            assetChips.push(`🎮 ${ctx.gamesCount} ${ctx.gamesCount === 1 ? "Mini-Game" : "Mini-Games"}`);
+        }
+    }
+    assetChips.push("💌 Personal Letter & Link");
+
     return (
         <section ref={(el) => { cardRef.current = el; }} className={`mv-card mv-${variant}`} aria-label="Keep this wish alive">
-            <div className="mv-top">
-                <span className="mv-live-pill">
-                    <span aria-hidden="true">⏳</span>
-                    <span>Auto-deletes 10 hours after opening</span>
-                </span>
-                {isRazorpayActive && razorpayMode === "test" && isTestMode && (
+            {countdown ? (
+                <div className={`mv-timer-strip ${countdown.isUrgent ? "is-urgent" : ""}`}>
+                    <div className="mv-timer-row">
+                        <span className="mv-timer-label">
+                            <span className="mv-red-dot" aria-hidden="true" />
+                            <span>
+                                {countdown.isOverdue
+                                    ? "Queued for permanent cleanup — rescue now!"
+                                    : countdown.isUrgent
+                                      ? "Urgent: Deleting forever in"
+                                      : "Live self-destruct timer"}
+                            </span>
+                        </span>
+                        <span className="mv-clock-digits">{countdown.clock}</span>
+                    </div>
+                    <div className="mv-decay-track" aria-hidden="true">
+                        <i className="mv-decay-fill" style={{ width: `${countdown.pctLeft}%` }} />
+                    </div>
+                </div>
+            ) : (
+                <div className="mv-timer-strip is-armed">
+                    <div className="mv-timer-row">
+                        <span className="mv-timer-label">
+                            <span aria-hidden="true">⏳</span>
+                            <span>Self-destruct armed · starts on 1st open</span>
+                        </span>
+                        <span className="mv-clock-digits">10h : 00m : 00s</span>
+                    </div>
+                </div>
+            )}
+
+            {isRazorpayActive && razorpayMode === "test" && isTestMode && (
+                <div className="mv-top">
                     <span className="mv-test-pill" title="Razorpay Test Mode keys active">
                         🧪 Test Mode
                     </span>
-                )}
-            </div>
+                </div>
+            )}
 
-            <h3 className="mv-title">🔒 {config.title}</h3>
-            <p className="mv-sub">{config.subtext}</p>
+            <h3 className="mv-title">{dynamicTitle}</h3>
+            <p className="mv-sub">{dynamicSubtext}</p>
+
+            <div className="mv-assets" aria-label="Memories protected by Memory Vault">
+                {assetChips.map((chip) => (
+                    <span key={chip} className="mv-asset-chip">
+                        {chip}
+                    </span>
+                ))}
+            </div>
 
             {!isRazorpayActive && spotsLeft > 0 && (
                 <div className="mv-bar" aria-hidden="true">
@@ -822,7 +936,13 @@ export function KeepAliveCard({
                                     <span className="mv-plan-dur">{p.label}</span>
                                     <span className="mv-plan-price">
                                         <span>{p.displayPrice}</span>
-                                        <small className="mv-plan-once">one-time</small>
+                                        {isPrimary ? (
+                                            <small className="mv-plan-micro">
+                                                {getMonthlyEquivalentHint(p.currency, p.price)}
+                                            </small>
+                                        ) : (
+                                            <small className="mv-plan-once">one-time</small>
+                                        )}
                                     </span>
                                     <span className="mv-plan-cta">
                                         {verifying && claiming === p.id
@@ -830,8 +950,8 @@ export function KeepAliveCard({
                                             : isBusy
                                                 ? "Opening checkout…"
                                                 : isPrimary
-                                                    ? "Save for 1 Year →"
-                                                    : "Save for 30 Days"}
+                                                    ? "🔒 Lock for 1 Full Year →"
+                                                    : "Keep for 30 Days →"}
                                     </span>
                                 </button>
                             );
@@ -841,8 +961,8 @@ export function KeepAliveCard({
                     {isRazorpayActive && (
                         <p className="mv-trust-note">
                             {data.region === "IN"
-                                ? "🛡️ Secured by Razorpay · UPI, GPay, PhonePe & Cards · Instant Unlock"
-                                : "🛡️ Secured by Razorpay · Visa, Mastercard & Amex · Instant Digital Unlock"}
+                                ? "🛡️ 1-Tap UPI (GPay / PhonePe / Paytm) & Cards · Instant Permanent Lock"
+                                : "🛡️ Secured by Razorpay · Visa, Mastercard & Amex · Instant Permanent Lock"}
                         </p>
                     )}
                 </>

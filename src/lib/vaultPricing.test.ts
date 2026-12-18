@@ -1,9 +1,38 @@
 import { describe, expect, it } from "vitest";
-import { VAULT_FREE_LIMIT, getVaultRegionConfig, resolveVaultRegion } from "./vaultPricing";
+import {
+    SELF_DESTRUCT_WINDOW_MS,
+    VAULT_FREE_LIMIT,
+    formatVaultCountdown,
+    getMonthlyEquivalentHint,
+    getVaultRegionConfig,
+    resolveVaultRegion,
+} from "./vaultPricing";
 
 describe("vaultPricing", () => {
     it("enforces 200 free launch spots", () => {
         expect(VAULT_FREE_LIMIT).toBe(200);
+    });
+
+    it("formats live 10-hour self-destruct countdown, urgent <2h state, and monthly hints accurately", () => {
+        const fresh = formatVaultCountdown(SELF_DESTRUCT_WINDOW_MS - 15_000);
+        expect(fresh.clock).toBe("09h : 59m : 45s");
+        expect(fresh.isUrgent).toBe(false);
+        expect(fresh.isOverdue).toBe(false);
+        expect(fresh.pctLeft).toBe(100);
+
+        const urgent = formatVaultCountdown(45 * 60 * 1000 + 9_000);
+        expect(urgent.clock).toBe("00h : 45m : 09s");
+        expect(urgent.isUrgent).toBe(true);
+        expect(urgent.isOverdue).toBe(false);
+
+        const overdue = formatVaultCountdown(-5000);
+        expect(overdue.clock).toBe("00h : 00m : 00s");
+        expect(overdue.isUrgent).toBe(true);
+        expect(overdue.isOverdue).toBe(true);
+
+        expect(getMonthlyEquivalentHint("INR", 149)).toBe("≈ ₹12/mo");
+        expect(getMonthlyEquivalentHint("USD", 4.99)).toBe("≈ $0.42/mo");
+        expect(getMonthlyEquivalentHint("GBP", 3.99)).toBe("≈ £0.33/mo");
     });
 
     it("resolves India (IN), UK (GB), and Global (USD) accurately", () => {

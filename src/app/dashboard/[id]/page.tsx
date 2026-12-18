@@ -279,7 +279,7 @@ export default function DashboardPage({ params }: { params: Promise<{ id: string
                     </section>
 
                     {/* Memory Vault — Region-Wise Keep-Alive Card */}
-                    <div className="db-vault-wrap">
+                    <div id="memory-vault" className="db-vault-wrap" style={{ scrollMarginTop: 84 }}>
                         <KeepAliveCard
                             wishId={wishId}
                             surface="dashboard"
