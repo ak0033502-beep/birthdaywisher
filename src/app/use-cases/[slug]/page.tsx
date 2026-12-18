@@ -613,6 +613,10 @@ export default async function UseCasePage({ params }: { params: Promise<{ slug: 
                 </div>
             </header>
 
+            <div className="bw-container">
+                <AdUnit layout="in-article" />
+            </div>
+
             {/* Recommended Playable Games for This Person */}
             <section className="bw-section" style={{ paddingTop: 28, paddingBottom: 12 }}>
                 <div className="bw-container">

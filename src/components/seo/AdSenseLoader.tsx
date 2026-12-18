@@ -8,6 +8,17 @@ const ADSENSE_CLIENT = "ca-pub-6302942607473891";
 // Routes that must stay 100% ad-free (creating a wish, opening a wish, admin, dev, B2B brand media kit)
 export const NO_ADS_PREFIX = /^\/(wish|w|create|admin|dev|partner)(\/|$)/;
 
+/**
+ * Only load AdSense on our verified production domain (birthdaywisher.fun / www.birthdaywisher.fun),
+ * preventing *.vercel.app preview URLs & localhost from showing blank 403 boxes or polluting AdSense Sites.
+ * Pass `?ads=1` on localhost/preview to force-enable slot testing.
+ */
+export function isApprovedAdHost(hostname: string, search = ""): boolean {
+    if (/(?:^|[?&])ads=1(?:&|$)/.test(search)) return true;
+    const h = (hostname || "").toLowerCase();
+    return h === "birthdaywisher.fun" || h.endsWith(".birthdaywisher.fun");
+}
+
 function purgeAutoAdsFromDom() {
     const selectors = [
         ".google-auto-placed",
@@ -103,7 +114,9 @@ export function AdSenseLoader() {
 
     useEffect(() => {
         if (!pathname) return;
-        const isAdFree = NO_ADS_PREFIX.test(pathname);
+        const isAdFree =
+            NO_ADS_PREFIX.test(pathname) ||
+            (typeof window !== "undefined" && !isApprovedAdHost(window.location.hostname, window.location.search));
 
         if (isAdFree) {
             document.documentElement.setAttribute("data-ad-free", "1");
@@ -143,7 +156,6 @@ export function AdSenseLoader() {
 
         let cancelled = false;
         let timer: ReturnType<typeof setTimeout> | null = null;
-        let loadListener: (() => void) | null = null;
 
         const inject = () => {
             if (cancelled || NO_ADS_PREFIX.test(window.location.pathname)) return;
@@ -157,32 +169,13 @@ export function AdSenseLoader() {
         };
 
         if (!document.getElementById("bw-adsense-js")) {
-            if (pathname !== "/") {
-                timer = setTimeout(inject, 250);
-            } else {
-                const scheduleHome = () => {
-                    const ric = (window as Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback;
-                    if (typeof ric === "function") {
-                        ric(() => {
-                            timer = setTimeout(inject, 400);
-                        }, { timeout: 1800 });
-                    } else {
-                        timer = setTimeout(inject, 1500);
-                    }
-                };
-                if (document.readyState === "complete") {
-                    scheduleHome();
-                } else {
-                    loadListener = scheduleHome;
-                    window.addEventListener("load", scheduleHome, { once: true });
-                }
-            }
+            // Fast 250ms on content routes; 650ms on "/" so 3D hero initializes first without losing fast scrollers
+            timer = setTimeout(inject, pathname === "/" ? 650 : 250);
         }
 
         return () => {
             cancelled = true;
             heroGuardObserver.disconnect();
-            if (loadListener) window.removeEventListener("load", loadListener);
             if (timer) clearTimeout(timer);
         };
     }, [pathname]);

@@ -5,6 +5,7 @@ import { absUrl } from "@/lib/site";
 import { GAME_PAGES } from "@/components/games/gamePages";
 import { Bunting } from "@/components/party/Decor";
 import { PartyFooter } from "@/components/party/PartyFooter";
+import { AdUnit } from "@/components/seo/AdUnit";
 
 const TITLE = "Birthday Wishes Game – 12 Free Birthday Games for WhatsApp";
 const DESC = "Send a birthday wish they can feel & play: sync heartbeats, release sky lanterns, pop love-note balloons, blow candles or spin a treat wheel for free.";
@@ -74,6 +75,10 @@ export default function BirthdayWishesGamePage() {
                     <p style={{ marginTop: 22 }}><Link href="#heart-games" className="bw-btn bw-btn-primary">❤️ Explore Emotional &amp; Party Games</Link></p>
                 </div>
             </header>
+
+            <div className="bw-container">
+                <AdUnit layout="in-article" />
+            </div>
 
             <section className="bw-section" id="heart-games" style={{ paddingTop: 30 }}>
                 <div className="bw-container">
@@ -146,6 +151,7 @@ export default function BirthdayWishesGamePage() {
 
             <section className="bw-section bw-alt">
                 <div className="bw-container">
+                    <AdUnit layout="in-article" />
                     <div className="bw-section-title"><h2>Questions? 🤔</h2></div>
                     <div className="bw-faq">
                         {FAQ.map((f, i) => <details key={f.q} open={i === 0}><summary>{f.q}</summary><p>{f.a}</p></details>)}

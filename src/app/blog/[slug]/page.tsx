@@ -1087,6 +1087,8 @@ export default async function BlogPost({ params }: { params: Promise<{ slug: str
 
             <section className="bw-section" style={{ paddingTop: 20 }}>
                 <div className="bw-container">
+                    <AdUnit layout="in-article" />
+
                     {/* Article Content */}
                     <div className="bw-card bw-paper">
                         <Prose legacy>{post.content}</Prose>

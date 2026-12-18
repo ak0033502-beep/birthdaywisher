@@ -2,6 +2,7 @@ import Link from "next/link";
 import { WishCounter } from "@/components/ui/WishCounter";
 import { PartyPage } from "@/components/party/PartyPage";
 import { Balloons, Bunting } from "@/components/party/Decor";
+import { AdUnit } from "@/components/seo/AdUnit";
 
 const PRIVACY = [
     { e: "⏳", t: "10-Hour Self Destruct", d: "The countdown starts only when the couple opens the link. After 10 hours, the entire wish — photos, voice notes, and messages — vanishes permanently. No traces, no archives." },
@@ -47,6 +48,10 @@ export default function AnniversaryPage() {
                     </div>
                 </div>
             </header>
+
+            <div className="bw-container">
+                <AdUnit layout="in-article" />
+            </div>
 
             {/* Privacy & Security */}
             <section className="bw-section">
@@ -111,6 +116,10 @@ export default function AnniversaryPage() {
                     </div>
                 </div>
             </section>
+
+            <div className="bw-container">
+                <AdUnit layout="in-article" />
+            </div>
 
             {/* Final CTA */}
             <section className="bw-final bw-alt">

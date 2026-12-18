@@ -8,6 +8,7 @@ import { useSiteLanguage } from "@/lib/SiteLanguageContext";
 import { getSiteTranslations, type SiteStrings } from "@/lib/siteTranslations";
 import { INSTAGRAM_URL, PRODUCTHUNT_URL, SAASHUB_URL, SITE_URL, TRUSTPILOT_PROFILE_URL } from "@/lib/site";
 import { JsonLd } from "@/components/seo/JsonLd";
+import { AdUnit } from "@/components/seo/AdUnit";
 import { Bunting, GiftCube, Balloons } from "@/components/party/Decor";
 import { burst, useReveal, useTier, useTiltAndMagnet, type Tier } from "@/components/party/interactions";
 import { Hero3D } from "./Hero3D";
@@ -217,6 +218,10 @@ export function HomeClient({ initialReviews }: { initialReviews?: PublicReviewsS
       {/* ② TRUST STRIP (real numbers from /api/stats + SSR verified user rating) */}
       <TrustStrip h={h} reviewStats={initialReviews?.stats} />
 
+      <div className="bw-container">
+        <AdUnit layout="in-article" />
+      </div>
+
       {/* ③ WHO IS IT FOR */}
       <section className="bw-section">
         <div className="bw-container">
@@ -343,6 +348,10 @@ export function HomeClient({ initialReviews }: { initialReviews?: PublicReviewsS
       <section className="bw-section" id="reviews" style={{ paddingBottom: 30 }}>
         <TestimonialsSection initialData={initialReviews} />
       </section>
+
+      <div className="bw-container">
+        <AdUnit layout="in-article" />
+      </div>
 
       {/* ⑪ FAQ (visible; same content as the FAQPage schema) */}
       <section className="bw-section" id="faq">

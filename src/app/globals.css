@@ -165,7 +165,10 @@ ins.adsbygoogle,
   overflow-x: hidden;
 }
 
-/* Collapse unfilled AdSense slots cleanly so no blank box shows when adblocked or no-fill */
+/* Collapse unfilled or not-yet-scrolled AdSense slots cleanly so no blank box shows */
+aside.bw-ad-slot[data-ad-ready="0"] {
+  margin: 0 auto !important;
+}
 ins.adsbygoogle[data-ad-status="unfilled"],
 aside.bw-ad-slot:has(ins.adsbygoogle[data-ad-status="unfilled"]) {
   display: none !important;

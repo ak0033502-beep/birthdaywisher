@@ -62,6 +62,9 @@ export default async function GamePageRoute({ params }: { params: Promise<{ slug
                         <GameMaker game={page.game} slug={page.slug} />
                     </div>
                 </div>
+                <div className="bw-container">
+                    <AdUnit layout="in-article" />
+                </div>
             </section>
 
             <section className="bw-section bw-alt">
